@@ -42,6 +42,11 @@ export class Store {
     this.db = new DatabaseSync(path);
     this.db.exec('PRAGMA journal_mode = WAL;');
     this.db.exec(SCHEMA);
+    // v0.1 migration: loop attempts are archived on re-claim instead of deleted (retro needs the history)
+    const cols = (this.db.prepare('PRAGMA table_info(loop_attempts)').all() as { name: string }[]).map((c) => c.name);
+    if (!cols.includes('archived')) this.db.exec('ALTER TABLE loop_attempts ADD COLUMN archived INTEGER NOT NULL DEFAULT 0');
+    const tcols = (this.db.prepare('PRAGMA table_info(tickets)').all() as { name: string }[]).map((c) => c.name);
+    if (!tcols.includes('title')) this.db.exec('ALTER TABLE tickets ADD COLUMN title TEXT');
   }
 
   ticket(repo: string, number: number): Record<string, any> | undefined {
@@ -68,12 +73,12 @@ export class Store {
   }
 
   attempts(repo: string, number: number, loop: string): { round: number; signature: string }[] {
-    return this.db.prepare('SELECT round, signature FROM loop_attempts WHERE repo = ? AND number = ? AND loop = ? ORDER BY id').all(repo, number, loop) as any;
+    return this.db.prepare('SELECT round, signature FROM loop_attempts WHERE repo = ? AND number = ? AND loop = ? AND archived = 0 ORDER BY id').all(repo, number, loop) as any;
   }
 
   resetAttempts(repo: string, number: number, loop?: string): void {
-    if (loop) this.db.prepare('DELETE FROM loop_attempts WHERE repo = ? AND number = ? AND loop = ?').run(repo, number, loop);
-    else this.db.prepare('DELETE FROM loop_attempts WHERE repo = ? AND number = ?').run(repo, number);
+    if (loop) this.db.prepare('UPDATE loop_attempts SET archived = 1 WHERE repo = ? AND number = ? AND loop = ?').run(repo, number, loop);
+    else this.db.prepare('UPDATE loop_attempts SET archived = 1 WHERE repo = ? AND number = ?').run(repo, number);
   }
 
   recordUsage(row: {
@@ -112,6 +117,46 @@ export class Store {
   verdict(repo: string, number: number, kind: 'review' | 'qa'): { sha: string; passed: boolean; summary: string } | undefined {
     const r = this.db.prepare('SELECT sha, passed, summary FROM verdicts WHERE repo = ? AND number = ? AND kind = ? ORDER BY id DESC LIMIT 1').get(repo, number, kind) as any;
     return r ? { sha: r.sha, passed: r.passed === 1, summary: r.summary } : undefined;
+  }
+
+  /** Everything the retro analyses, for one repo since a timestamp (ISO). */
+  retroRows(repo: string, since: string) {
+    const q = (sql: string) => this.db.prepare(sql).all(repo, since) as any[];
+    return {
+      attempts: q('SELECT number, loop, round, signature, at FROM loop_attempts WHERE repo = ? AND at >= ? ORDER BY id'),
+      transitions: q('SELECT number, from_status, to_status, actor, reason, at FROM transitions WHERE repo = ? AND at >= ? ORDER BY id'),
+      verdicts: q('SELECT number, kind, passed, summary, at FROM verdicts WHERE repo = ? AND at >= ? ORDER BY id'),
+      usage: q(`SELECT number, role, model, ROUND(SUM(cost_usd), 4) cost_usd, SUM(duration_ms) duration_ms, COUNT(DISTINCT agent_id) agents
+                FROM ledger WHERE repo = ? AND at >= ? GROUP BY number, role, model`),
+    };
+  }
+
+  /** Everything KSF Control shows, across all projects on this machine. */
+  dashboard() {
+    const all = (sql: string, ...a: any[]) => this.db.prepare(sql).all(...a) as any[];
+    const repos = all('SELECT repo FROM transitions UNION SELECT repo FROM ledger ORDER BY repo').map((r) => r.repo as string);
+    const tickets = all(`
+      WITH last AS (SELECT repo, number, to_status, MAX(id) id FROM transitions GROUP BY repo, number),
+           first AS (SELECT repo, number, MIN(at) created FROM transitions GROUP BY repo, number),
+           done AS (SELECT repo, number, MIN(at) done_at FROM transitions WHERE to_status = 'Done' GROUP BY repo, number),
+           blocked AS (SELECT repo, number, COUNT(*) n FROM transitions WHERE to_status = 'Blocked' GROUP BY repo, number),
+           cost AS (SELECT repo, number, SUM(cost_usd) cost, SUM(duration_ms) ms FROM ledger WHERE number IS NOT NULL GROUP BY repo, number),
+           loops AS (SELECT repo, number, COUNT(*) n FROM loop_attempts GROUP BY repo, number)
+      SELECT f.repo, f.number, t.title, s.status, f.created, d.done_at,
+             COALESCE(c.cost, 0) cost_usd, COALESCE(c.ms, 0) agent_ms, COALESCE(l.n, 0) fix_rounds, COALESCE(b.n, 0) blocks
+      FROM first f
+      JOIN (SELECT l.repo, l.number, tr.to_status status FROM last l JOIN transitions tr ON tr.id = l.id) s ON s.repo = f.repo AND s.number = f.number
+      LEFT JOIN tickets t ON t.repo = f.repo AND t.number = f.number
+      LEFT JOIN done d ON d.repo = f.repo AND d.number = f.number
+      LEFT JOIN blocked b ON b.repo = f.repo AND b.number = f.number
+      LEFT JOIN cost c ON c.repo = f.repo AND c.number = f.number
+      LEFT JOIN loops l ON l.repo = f.repo AND l.number = f.number
+      ORDER BY f.created DESC`);
+    const usage = all(`SELECT repo, role, model, ROUND(SUM(cost_usd), 4) cost_usd, SUM(duration_ms) agent_ms,
+                              SUM(input + output + cache_read + cache_write) tokens, COUNT(DISTINCT agent_id) agents
+                       FROM ledger GROUP BY repo, role, model`);
+    const daily = all(`SELECT repo, substr(at, 1, 10) day, ROUND(SUM(cost_usd), 4) cost_usd FROM ledger GROUP BY repo, day ORDER BY day`);
+    return { repos, tickets, usage, daily };
   }
 
   ticketCost(repo: string, number: number): number {

@@ -144,6 +144,9 @@ tool(
 
 tool('ksf_rollback', 'HUMAN DECISION: redeploy production at the previous release tag. Claude Code asks the user to confirm.', {}, () => rollback(factory()));
 
+// ── retro ──────────────────────────────────────────────────────────────────
+tool('ksf_retro_data', 'Retro input: recurring problems since the last retro (repeated review findings, QA failures, verify failures, block reasons, escalations) priced by their fix rounds, headline KPIs, cost by role, most expensive tickets, and docs/retro/lessons.md.', { since: z.string().regex(/^\d{4}-\d{2}-\d{2}/).optional() }, ({ since }) => factory().retroData(since));
+
 // ── setup & hooks ──────────────────────────────────────────────────────────
 tool('ksf_setup', 'Idempotent repository setup: create the KSF label taxonomy and the GitHub Projects board with KSF columns. Returns the project number to store in .ksf/ksf.yml.', {}, () => factory().setup());
 

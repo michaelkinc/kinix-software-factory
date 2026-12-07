@@ -7,6 +7,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync,
 import { dirname, join, relative } from 'node:path';
 import { promisify } from 'node:util';
 import { areasForFiles, tail } from './core/areas.ts';
+import { analyseRetro, type RetroReport } from './core/retro.ts';
 import { assertTransition, type Actor, type Status } from './core/board.ts';
 import { parseConfig, type KsfConfig, type Size } from './core/config.ts';
 import { parseDocument } from 'yaml';
@@ -217,6 +218,7 @@ export class Factory {
     const itemId = await addToBoard(this.gh, board, issue.nodeId);
     await setItemStatus(this.gh, board, itemId, 'Backlog');
     this.store.recordTransition(this.repoKey, issue.number, undefined, 'Backlog', 'pipeline', 'created');
+    this.store.upsertTicket(this.repoKey, issue.number, { title: input.title });
     for (const b of input.blockedBy ?? []) {
       const blocker = await issues.getIssue(this.gh, this.repo, b);
       await issues.addBlockedBy(this.gh, issue.nodeId, blocker.nodeId);
@@ -248,7 +250,7 @@ export class Factory {
     const issue = await issues.getIssue(this.gh, this.repo, n);
     const acHash = criteriaHash(parseCriteria(issue.body).criteria);
     await this.move(n, 'Todo', 'human', 'approved');
-    this.store.upsertTicket(this.repoKey, n, { ac_hash: acHash, approved_at: new Date().toISOString(), size: labelValue(issue.labels, 'size') ?? null });
+    this.store.upsertTicket(this.repoKey, n, { ac_hash: acHash, approved_at: new Date().toISOString(), size: labelValue(issue.labels, 'size') ?? null, title: issue.title });
     return { number: n, acHash };
   }
 
@@ -330,7 +332,7 @@ export class Factory {
       await this.git(['worktree', 'add', '-B', branch, worktree, hasRemote ? `origin/${develop}` : develop]);
     }
     await this.move(n, 'In Progress', 'pipeline', 'claimed');
-    this.store.upsertTicket(this.repoKey, n, { claimed_at: new Date().toISOString(), worktree, branch, size });
+    this.store.upsertTicket(this.repoKey, n, { claimed_at: new Date().toISOString(), worktree, branch, size, title: issue.title });
     this.store.resetAttempts(this.repoKey, n);
     await this.workpad(n, { status: 'In Progress', log: [`claimed, worktree \`.ksf/wt/${n}\``] });
     return { number: n, branch, worktree, developer: this.config.models.developer[size], size, criteria: parseCriteria(issue.body).criteria, models: this.config.models, areas: this.config.areas, develop, root: this.root };
@@ -555,6 +557,17 @@ export class Factory {
     await this.move(n, 'Done', 'gate', `squash-merged ${merged.sha.slice(0, 7)} into ${this.config.branches.develop}`);
     await this.workpad(n, { status: 'Done', log: [`merged ${merged.sha.slice(0, 7)} (risk ${risk.level})`] });
     return { merged: true, reason: `merged (risk ${risk.level})`, sha: merged.sha };
+  }
+
+  // ───────────────────────────── retro ─────────────────────────────
+
+  /** Retro input: recurring problems since the last retro (from docs/retro/lessons.md) plus the lessons registry. */
+  retroData(since?: string): RetroReport & { lessons: string | null } {
+    const path = join(this.root, 'docs', 'retro', 'lessons.md');
+    const lessons = existsSync(path) ? readFileSync(path, 'utf8') : null;
+    const last = lessons && /Last retro:\s*(\d{4}-\d{2}-\d{2})/.exec(lessons)?.[1];
+    const from = since ?? last ?? '1970-01-01';
+    return { ...analyseRetro(this.store.retroRows(this.repoKey, from) as any, from), lessons };
   }
 
   // ───────────────────────────── ledger ─────────────────────────────

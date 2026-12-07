@@ -13,4 +13,4 @@ const common = {
   logLevel: 'info',
 };
 
-await build({ ...common, entryPoints: { 'ksf-mcp': 'src/mcp/server.ts' }, outdir: 'dist', outExtension: { '.js': '.mjs' } });
+await build({ ...common, entryPoints: { 'ksf-mcp': 'src/mcp/server.ts', 'ksf-control': 'src/control/server.ts' }, outdir: 'dist', outExtension: { '.js': '.mjs' } });
