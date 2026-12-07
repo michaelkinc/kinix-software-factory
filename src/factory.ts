@@ -1,0 +1,389 @@
+/**
+ * The factory service: every deterministic operation the MCP tools and hooks expose.
+ * Board status lives in GitHub Projects; counters, hashes and the ledger live in the local store.
+ */
+import { execFile } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+import { assertTransition, type Actor, type Status } from './core/board.ts';
+import { parseConfig, type KsfConfig, type Size } from './core/config.ts';
+import { canRun, pickNext, type TicketSummary } from './core/dispatch.ts';
+import { applyLabelChange, labelValue, taxonomy, todoReadiness } from './core/labels.ts';
+import { parseTranscript, roleFromAgentType, ticketFromContext } from './core/ledger.ts';
+import { nextAttempt, type LoopDecision, type LoopName, type Setting } from './core/loops.ts';
+import { automergeAllowed, combineWithModel, scoreRisk, type RiskLevel, type RiskResult } from './core/risk.ts';
+import { criteriaHash, parseCriteria, renderWorkpad, slugify, WORKPAD_MARKER } from './core/ticket.ts';
+import { GitHub, type RepoRef } from './github/client.ts';
+import * as issues from './github/issues.ts';
+import * as prs from './github/prs.ts';
+import { addToBoard, ensureBoard, getBoard, listItems, setItemStatus, type Board, type BoardItem } from './github/projects.ts';
+import { Store } from './store/db.ts';
+
+const run = promisify(execFile);
+
+/** Files whose change means "dependencies changed" — always a human decision. */
+const DEPENDENCY_MANIFESTS = /(^|\/)(package\.json|package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|pom\.xml|build\.gradle(\.kts)?|Cargo\.(toml|lock)|go\.(mod|sum)|requirements[^/]*\.txt|pyproject\.toml|poetry\.lock|uv\.lock|Gemfile(\.lock)?|composer\.(json|lock))$/;
+
+export class KsfError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'KsfError';
+  }
+}
+
+export class Factory {
+  readonly config: KsfConfig;
+  readonly repo: RepoRef;
+  readonly repoKey: string;
+  readonly root: string;
+  readonly gh: GitHub;
+  readonly store: Store;
+  private boardCache?: Board;
+
+  constructor(opts: { root: string; config: KsfConfig; gh?: GitHub; store?: Store }) {
+    this.root = opts.root;
+    this.config = opts.config;
+    this.repo = { owner: opts.config.github.owner, repo: opts.config.github.repo };
+    this.repoKey = `${this.repo.owner}/${this.repo.repo}`;
+    this.gh = opts.gh ?? new GitHub();
+    this.store = opts.store ?? new Store();
+  }
+
+  /** Load `.ksf/ksf.yml` from a repo root. */
+  static load(root: string, deps: { gh?: GitHub; store?: Store } = {}): Factory {
+    const path = join(root, '.ksf', 'ksf.yml');
+    if (!existsSync(path)) throw new KsfError(`No .ksf/ksf.yml in ${root}. Run /ksf:new to set the project up.`);
+    return new Factory({ root, config: parseConfig(readFileSync(path, 'utf8')), ...deps });
+  }
+
+  get areas(): string[] {
+    return Object.keys(this.config.areas);
+  }
+
+  async board(): Promise<Board> {
+    if (this.boardCache) return this.boardCache;
+    const n = this.config.github.project_number;
+    if (!n) throw new KsfError('ksf.yml has no github.project_number. Run setup first.');
+    return (this.boardCache = await getBoard(this.gh, this.repo.owner, n));
+  }
+
+  // ───────────────────────────── setup ─────────────────────────────
+
+  /** Idempotent repo setup: labels + board. Returns the project number to store in ksf.yml. */
+  async setup(): Promise<{ projectNumber: number; boardUrl: string; labelsCreated: string[] }> {
+    const labelsCreated = await issues.ensureLabels(this.gh, this.repo, taxonomy(this.areas));
+    const board = await ensureBoard(this.gh, this.repo, `${this.config.project.name} — KSF`, this.config.github.project_number);
+    this.boardCache = board;
+    return { projectNumber: board.number, boardUrl: board.url, labelsCreated };
+  }
+
+  // ───────────────────────────── reading ─────────────────────────────
+
+  async items(): Promise<BoardItem[]> {
+    return listItems(this.gh, await this.board());
+  }
+
+  private async item(n: number): Promise<BoardItem> {
+    const it = (await this.items()).find((i) => i.number === n);
+    if (!it) throw new KsfError(`#${n} is not on the board.`);
+    return it;
+  }
+
+  async overview(): Promise<{ counts: Record<string, number>; columns: Record<string, { number: number; title: string; labels: string[] }[]> }> {
+    const items = await this.items();
+    const columns: Record<string, { number: number; title: string; labels: string[] }[]> = {};
+    for (const i of items) (columns[i.status ?? 'No status'] ??= []).push({ number: i.number, title: i.title, labels: i.labels });
+    const counts = Object.fromEntries(Object.entries(columns).map(([k, v]) => [k, v.length]));
+    return { counts, columns };
+  }
+
+  async ticketDetail(n: number) {
+    const [issue, it] = await Promise.all([issues.getIssue(this.gh, this.repo, n), this.item(n)]);
+    const transitions = this.store.transitions(this.repoKey, n);
+    const usage = this.store.usageByRole(this.repoKey, n);
+    const timeInStatus: Record<string, number> = {};
+    for (let i = 0; i < transitions.length; i++) {
+      const t = transitions[i]!;
+      const end = transitions[i + 1]?.at ?? new Date().toISOString();
+      timeInStatus[t.to_status] = (timeInStatus[t.to_status] ?? 0) + (Date.parse(end) - Date.parse(t.at));
+    }
+    const agentMs = usage.reduce((s, u) => s + (u.duration_ms ?? 0), 0);
+    return {
+      number: n,
+      title: issue.title,
+      url: issue.url,
+      status: it.status,
+      labels: issue.labels,
+      costUsd: this.store.ticketCost(this.repoKey, n),
+      agentMinutes: Math.round(agentMs / 600) / 100,
+      waitingForHumanMinutes: Math.round((timeInStatus['Blocked'] ?? 0) / 600) / 100,
+      timeInStatusMinutes: Object.fromEntries(Object.entries(timeInStatus).map(([k, v]) => [k, Math.round(v / 600) / 100])),
+      usageByRole: usage,
+      loops: (['verify_fix', 'review_fix', 'qa_fix'] as const).map((l) => ({ loop: l, rounds: this.store.attempts(this.repoKey, n, l).length })),
+      transitions,
+    };
+  }
+
+  // ───────────────────────────── tickets ─────────────────────────────
+
+  async createTicket(input: { title: string; body: string; labels: string[]; blockedBy?: number[]; parent?: number }): Promise<{ number: number; url: string }> {
+    const labels = applyLabelChange([], { add: input.labels }, { areas: this.areas });
+    const issue = await issues.createIssue(this.gh, this.repo, { title: input.title, body: input.body, labels });
+    const board = await this.board();
+    const itemId = await addToBoard(this.gh, board, issue.nodeId);
+    await setItemStatus(this.gh, board, itemId, 'Backlog');
+    this.store.recordTransition(this.repoKey, issue.number, undefined, 'Backlog', 'pipeline', 'created');
+    for (const b of input.blockedBy ?? []) {
+      const blocker = await issues.getIssue(this.gh, this.repo, b);
+      await issues.addBlockedBy(this.gh, issue.nodeId, blocker.nodeId);
+    }
+    if (input.parent) {
+      const parent = await issues.getIssue(this.gh, this.repo, input.parent);
+      await issues.addSubIssue(this.gh, parent.nodeId, issue.nodeId);
+    }
+    return { number: issue.number, url: issue.url };
+  }
+
+  async setLabels(n: number, change: { add?: string[]; remove?: string[] }, opts: { allowRisk?: boolean } = {}): Promise<string[]> {
+    const issue = await issues.getIssue(this.gh, this.repo, n);
+    const next = applyLabelChange(issue.labels, change, { areas: this.areas, allowRisk: opts.allowRisk });
+    await issues.updateIssue(this.gh, this.repo, n, { labels: next });
+    return next;
+  }
+
+  /** Problems that keep the ticket out of Todo (labels + acceptance criteria). */
+  async readiness(n: number): Promise<string[]> {
+    const issue = await issues.getIssue(this.gh, this.repo, n);
+    return [...todoReadiness(issue.labels, this.areas), ...parseCriteria(issue.body).problems];
+  }
+
+  /** Human approval: Backlog → Todo, locks the acceptance criteria. Gated by a permission `ask` rule. */
+  async approve(n: number): Promise<{ number: number; acHash: string }> {
+    const problems = await this.readiness(n);
+    if (problems.length) throw new KsfError(`#${n} is not ready for Todo:\n- ${problems.join('\n- ')}`);
+    const issue = await issues.getIssue(this.gh, this.repo, n);
+    const acHash = criteriaHash(parseCriteria(issue.body).criteria);
+    await this.move(n, 'Todo', 'human', 'approved');
+    this.store.upsertTicket(this.repoKey, n, { ac_hash: acHash, approved_at: new Date().toISOString(), size: labelValue(issue.labels, 'size') ?? null });
+    return { number: n, acHash };
+  }
+
+  /** Detect an intent gap: criteria changed after approval. */
+  async criteriaUnchanged(n: number): Promise<{ ok: boolean; expected?: string; actual: string }> {
+    const issue = await issues.getIssue(this.gh, this.repo, n);
+    const actual = criteriaHash(parseCriteria(issue.body).criteria);
+    const expected = this.store.ticket(this.repoKey, n)?.ac_hash ?? undefined;
+    return { ok: expected === actual, expected, actual };
+  }
+
+  async move(n: number, to: Status, actor: Actor, reason: string): Promise<{ from?: Status; to: Status }> {
+    const it = await this.item(n);
+    const from = it.status ?? 'Backlog';
+    assertTransition(from, to, actor);
+    await setItemStatus(this.gh, await this.board(), it.itemId, to);
+    this.store.recordTransition(this.repoKey, n, it.status, to, actor, reason);
+    return { from: it.status, to };
+  }
+
+  async block(n: number, reason: string, actor: Actor = 'pipeline'): Promise<void> {
+    await this.move(n, 'Blocked', actor, reason);
+    await issues.comment(this.gh, this.repo, n, `🛑 **Blocked — needs your decision**\n\n${reason}`);
+  }
+
+  // ───────────────────────────── dispatch & claim ─────────────────────────────
+
+  private async summaries(): Promise<{ list: TicketSummary[]; status: Map<number, Status> }> {
+    const items = await this.items();
+    const status = new Map(items.filter((i) => i.status).map((i) => [i.number, i.status!]));
+    const todo = items.filter((i) => i.status === 'Todo');
+    const list: TicketSummary[] = [];
+    for (const i of todo) {
+      list.push({ number: i.number, status: 'Todo', labels: i.labels, createdAt: i.createdAt, blockedBy: await issues.blockedByNumbers(this.gh, this.repo, i.number) });
+    }
+    return { list, status };
+  }
+
+  async next(maxParallel = 1, maxWaitingForHuman = 3): Promise<{ ticket?: number; reason: string }> {
+    const items = await this.items();
+    const { list, status } = await this.summaries();
+    const r = pickNext(list, {
+      statusOf: (x) => status.get(x),
+      inFlight: items.filter((i) => i.status === 'In Progress' || i.status === 'In Review' || i.status === 'In Test').length,
+      maxParallel,
+      waitingForHuman: items.filter((i) => i.status === 'Blocked').length,
+      maxWaitingForHuman,
+      stopped: false,
+    });
+    return { ticket: r.ticket?.number, reason: r.reason };
+  }
+
+  private async git(args: string[], cwd = this.root): Promise<string> {
+    const { stdout } = await run('git', args, { cwd, maxBuffer: 16 * 1024 * 1024 });
+    return stdout.trim();
+  }
+
+  /** Claim a Todo ticket: checks, board move, dedicated worktree on `ksf/<n>-slug` from develop. */
+  async claim(n: number): Promise<{ number: number; branch: string; worktree: string; developer: Setting; size: Size; criteria: ReturnType<typeof parseCriteria>['criteria'] }> {
+    const { list, status } = await this.summaries();
+    const t = list.find((x) => x.number === n);
+    const it = await this.item(n);
+    if (!t) throw new KsfError(`#${n} is in "${it.status ?? 'no status'}". /ksf:run only takes tickets from Todo.`);
+    const ok = canRun(t, { statusOf: (x) => status.get(x), stopped: false });
+    if (!ok.ok) throw new KsfError(`#${n} cannot run: ${ok.reason}`);
+    const gap = await this.criteriaUnchanged(n);
+    if (!gap.ok) {
+      await this.block(n, `Intent gap: the acceptance criteria changed after approval (hash ${gap.expected ?? 'none'} → ${gap.actual}). Re-approve the ticket if the change is intended.`);
+      throw new KsfError(`#${n} blocked: acceptance criteria changed after approval.`);
+    }
+    const issue = await issues.getIssue(this.gh, this.repo, n);
+    const size = (labelValue(issue.labels, 'size') ?? 'M') as Size;
+    const branch = `ksf/${n}-${slugify(issue.title)}`;
+    const worktree = join(this.root, '.ksf', 'wt', String(n));
+    const develop = this.config.branches.develop;
+    await this.git(['fetch', 'origin', develop]).catch(() => undefined);
+    if (!existsSync(worktree)) {
+      const hasRemote = await this.git(['rev-parse', '--verify', `origin/${develop}`]).then(() => true, () => false);
+      await this.git(['worktree', 'add', '-B', branch, worktree, hasRemote ? `origin/${develop}` : develop]);
+    }
+    await this.move(n, 'In Progress', 'pipeline', 'claimed');
+    this.store.upsertTicket(this.repoKey, n, { claimed_at: new Date().toISOString(), worktree, branch, size });
+    this.store.resetAttempts(this.repoKey, n);
+    await this.workpad(n, { status: 'In Progress', log: [`claimed, worktree \`.ksf/wt/${n}\``] });
+    return { number: n, branch, worktree, developer: this.config.models.developer[size], size, criteria: parseCriteria(issue.body).criteria };
+  }
+
+  /** Create or update the single workpad comment. */
+  async workpad(n: number, update: { status: string; plan?: string; passed?: string[]; log?: string[] }): Promise<void> {
+    const issue = await issues.getIssue(this.gh, this.repo, n);
+    const t = this.store.ticket(this.repoKey, n);
+    const existing = (await issues.listComments(this.gh, this.repo, n)).find((c) => c.body.startsWith(WORKPAD_MARKER));
+    const prevLog = existing ? [...existing.body.matchAll(/^- (.+)$/gm)].map((m) => m[1]!).filter((l) => !/^\[[ x]\] AC/.test(l)) : [];
+    const prevPlan = existing && /<summary>Plan<\/summary>\n\n([\s\S]*?)\n\n<\/details>/.exec(existing.body)?.[1];
+    const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
+    const body = renderWorkpad({
+      status: update.status,
+      branch: t?.branch ?? undefined,
+      pr: t?.pr ? `#${t.pr}` : undefined,
+      plan: update.plan ?? prevPlan ?? undefined,
+      criteria: parseCriteria(issue.body).criteria,
+      passed: update.passed,
+      log: [...prevLog, ...(update.log ?? []).map((l) => `${stamp} ${l}`)].slice(-30),
+    });
+    if (existing) await issues.editComment(this.gh, this.repo, existing.id, body);
+    else await issues.comment(this.gh, this.repo, n, body);
+  }
+
+  // ───────────────────────────── loops ─────────────────────────────
+
+  /** Record a failed round and get the next step (escalated retry or Blocked). */
+  async loopFailed(n: number, loop: LoopName, signature: string, base?: Setting): Promise<LoopDecision> {
+    const prior = this.store.attempts(this.repoKey, n, loop);
+    const round = (prior.at(-1)?.round ?? 0) + 1;
+    this.store.recordAttempt(this.repoKey, n, loop, round, signature);
+    const size = (this.store.ticket(this.repoKey, n)?.size ?? 'M') as Size;
+    const setting = base ?? this.config.models.developer[size];
+    const decision = nextAttempt(loop, [...prior, { round, signature }], setting, this.config);
+    const budget = this.config.budget.usd_per_ticket;
+    const spent = this.store.ticketCost(this.repoKey, n);
+    if (decision.action === 'retry' && spent >= budget) {
+      const blocked: LoopDecision = { action: 'blocked', reason: `budget exhausted ($${spent.toFixed(2)} ≥ $${budget})`, ruling: `Spent $${spent.toFixed(2)} of the $${budget} ticket budget. Raise budget.usd_per_ticket or narrow the ticket.` };
+      await this.block(n, blocked.ruling);
+      return blocked;
+    }
+    if (decision.action === 'blocked') await this.block(n, `**${decision.reason}**\n\n${decision.ruling}`);
+    else await this.workpad(n, { status: loop, log: [`${loop} round ${round} failed (${signature.slice(0, 80)}) → retry ${decision.round} on ${decision.setting.model}/${decision.setting.effort}`] });
+    return decision;
+  }
+
+  // ───────────────────────────── PR, risk, merge gate ─────────────────────────────
+
+  /** Push the ticket branch and open the PR into develop (host-side: agents hold no token). */
+  async openPr(n: number, summary: string): Promise<{ pr: number; url: string; headSha: string }> {
+    const t = this.store.ticket(this.repoKey, n);
+    if (!t?.worktree) throw new KsfError(`#${n} has not been claimed.`);
+    const issue = await issues.getIssue(this.gh, this.repo, n);
+    const status = await this.git(['status', '--porcelain'], t.worktree);
+    if (status) throw new KsfError(`Worktree for #${n} has uncommitted changes. Agents must commit their work first:\n${status}`);
+    await this.git(['push', '-u', 'origin', `HEAD:refs/heads/${t.branch}`], t.worktree);
+    const existing = await prs.findOpenPrForBranch(this.gh, this.repo, t.branch);
+    const pr = existing ?? (await prs.openPr(this.gh, this.repo, { head: t.branch, base: this.config.branches.develop, title: `#${n} ${issue.title}`, body: `Closes #${n}\n\n${summary}\n\n— opened by Kinix Software Factory` }));
+    this.store.upsertTicket(this.repoKey, n, { pr: pr.number });
+    const it = await this.item(n);
+    if (it.status === 'In Progress') await this.move(n, 'In Review', 'pipeline', `PR #${pr.number}`);
+    await this.workpad(n, { status: 'In Review', log: [`PR #${pr.number} @ ${pr.headSha.slice(0, 7)}`] });
+    return { pr: pr.number, url: pr.url, headSha: pr.headSha };
+  }
+
+  async recordVerdict(n: number, kind: 'review' | 'qa', passed: boolean, summary: string): Promise<{ sha: string }> {
+    const t = this.store.ticket(this.repoKey, n);
+    if (!t?.pr) throw new KsfError(`#${n} has no PR yet.`);
+    const pr = await prs.getPr(this.gh, this.repo, t.pr);
+    this.store.recordVerdict(this.repoKey, n, kind, pr.headSha, passed, summary);
+    await this.workpad(n, { status: kind === 'review' ? 'In Review' : 'In Test', log: [`${kind} ${passed ? 'passed' : 'FAILED'} @ ${pr.headSha.slice(0, 7)}: ${summary.slice(0, 120)}`] });
+    return { sha: pr.headSha };
+  }
+
+  async risk(n: number, extra: { modelLevel?: RiskLevel; modelReason?: string; securityFindings?: { severity: 'low' | 'medium' | 'high' | 'critical'; title: string }[] } = {}): Promise<RiskResult & { sha: string }> {
+    const t = this.store.ticket(this.repoKey, n);
+    if (!t?.pr) throw new KsfError(`#${n} has no PR yet.`);
+    const [files, pr] = await Promise.all([prs.prFiles(this.gh, this.repo, t.pr), prs.getPr(this.gh, this.repo, t.pr)]);
+    const manifests = files.filter((f) => DEPENDENCY_MANIFESTS.test(f.path)).map((f) => f.path);
+    const base = scoreRisk({ files, newDependencies: manifests.length ? [`dependency manifests changed (${manifests.join(', ')})`] : [], securityFindings: extra.securityFindings }, this.config.policy);
+    const result = combineWithModel(base, extra.modelLevel, extra.modelReason);
+    await this.setLabels(n, { add: [`risk:${result.level}`] }, { allowRisk: true });
+    return { ...result, sha: pr.headSha };
+  }
+
+  /**
+   * The merge gate. Merges only when CI, review and QA all passed for the *current* head SHA and
+   * the risk policy allows it. Otherwise the ticket goes to Blocked with a decision card.
+   */
+  async mergeGate(n: number): Promise<{ merged: boolean; reason: string; sha?: string }> {
+    const t = this.store.ticket(this.repoKey, n);
+    if (!t?.pr) throw new KsfError(`#${n} has no PR yet.`);
+    const pr = await prs.getPr(this.gh, this.repo, t.pr);
+    if (pr.merged) return { merged: true, reason: 'already merged', sha: pr.headSha };
+    const sha = pr.headSha;
+    const problems: string[] = [];
+    const checks = await prs.checksFor(this.gh, this.repo, sha);
+    if (checks.state === 'failure') problems.push(`CI failing: ${checks.failing.join(', ')}`);
+    if (checks.state === 'pending') problems.push(`CI still running: ${checks.pending.join(', ')}`);
+    if (checks.state === 'none' && this.config.policy.require_ci) problems.push('no CI checks on the PR (policy.require_ci)');
+    for (const kind of ['review', 'qa'] as const) {
+      const v = this.store.verdict(this.repoKey, n, kind);
+      if (!v) problems.push(`no ${kind} verdict`);
+      else if (v.sha !== sha) problems.push(`${kind} verdict is for ${v.sha.slice(0, 7)}, head is ${sha.slice(0, 7)} — re-run ${kind}`);
+      else if (!v.passed) problems.push(`${kind} failed: ${v.summary}`);
+    }
+    if (problems.length) return { merged: false, reason: problems.join('; ') };
+    const risk = await this.risk(n);
+    if (risk.sha !== sha) return { merged: false, reason: 'head moved during risk scoring, run the gate again' };
+    if (!automergeAllowed(risk.level, this.config.policy.automerge)) {
+      await this.block(n, `**Ready to merge — your call** (risk: ${risk.level}, automerge policy: ${this.config.policy.automerge})\n\n${risk.reasons.map((r) => `- ${r}`).join('\n')}\n\nPR: ${pr.url} @ \`${sha.slice(0, 7)}\`\nMerge it on GitHub (squash), or tell the chief what to change.`);
+      return { merged: false, reason: `risk ${risk.level} needs a human merge (policy ${this.config.policy.automerge})` };
+    }
+    const merged = await prs.mergePr(this.gh, this.repo, t.pr, sha, 'squash', `#${n} ${pr.title.replace(/^#\d+\s*/, '')}`);
+    await this.move(n, 'Done', 'gate', `squash-merged ${merged.sha.slice(0, 7)} into ${this.config.branches.develop}`);
+    await this.workpad(n, { status: 'Done', log: [`merged ${merged.sha.slice(0, 7)} (risk ${risk.level})`] });
+    return { merged: true, reason: `merged (risk ${risk.level})`, sha: merged.sha };
+  }
+
+  // ───────────────────────────── ledger ─────────────────────────────
+
+  /** Called by the SubagentStop hook: price the agent's transcript and attribute it to a ticket. */
+  recordAgentUsage(input: { agentId: string; agentType: string; transcriptPath: string; cwd?: string; branch?: string }): { ticket?: number; role: string; costUsd: number } {
+    if (!existsSync(input.transcriptPath)) return { role: roleFromAgentType(input.agentType), costUsd: 0 };
+    const usage = parseTranscript(readFileSync(input.transcriptPath, 'utf8'), this.config);
+    const ticket = ticketFromContext({ cwd: input.cwd, branch: input.branch });
+    const role = roleFromAgentType(input.agentType);
+    for (const [model, u] of Object.entries(usage.byModel)) {
+      this.store.recordUsage({
+        repo: this.repoKey, number: ticket, role, agentId: input.agentId, model,
+        input: u.input, output: u.output, cacheRead: u.cacheRead, cacheWrite: u.cacheWrite5m + u.cacheWrite1h,
+        costUsd: u.costUsd, priced: u.priced, startedAt: usage.startedAt, endedAt: usage.endedAt, durationMs: usage.durationMs,
+      });
+    }
+    return { ticket, role, costUsd: usage.totalCostUsd };
+  }
+}

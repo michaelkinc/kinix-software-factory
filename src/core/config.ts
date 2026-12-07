@@ -120,6 +120,8 @@ export const KsfConfigSchema = z.object({
       automerge: z.enum(['none', 'low', 'low+medium']).default('none'),
       sensitive_paths: z.array(z.string()).default([...DEFAULT_SENSITIVE_PATHS]),
       max_diff_lines_low: z.number().int().positive().default(300),
+      /** Refuse to merge when the PR has no CI checks at all (KSF projects always have CI). */
+      require_ci: z.boolean().default(true),
     })
     .prefault({}),
   bugs: z.object({ auto_todo: z.array(z.enum(['regression'])).default(['regression']) }).prefault({}),
