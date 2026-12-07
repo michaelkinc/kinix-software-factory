@@ -59,3 +59,12 @@ describe('priceFor', () => {
     expect(priceFor({ pricing: {} }, 'unknown-model')).toBeUndefined();
   });
 });
+
+describe('templates', () => {
+  it('the ksf.yml template is a valid config', async () => {
+    const { readFileSync } = await import('node:fs');
+    const cfg = parseConfig(readFileSync(new URL('../templates/.ksf/ksf.yml', import.meta.url), 'utf8'));
+    expect(Object.keys(cfg.areas)).toEqual(['backend', 'frontend']);
+    expect(cfg.policy.automerge).toBe('low');
+  });
+});

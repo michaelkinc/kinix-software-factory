@@ -49,3 +49,13 @@ describe('context helpers', () => {
     expect(roleFromAgentType('')).toBe('main');
   });
 });
+
+describe('ticket marker', () => {
+  it('reads the ticket from the first prompt', () => {
+    const user = JSON.stringify({ type: 'user', timestamp: '2026-12-07T00:00:00Z', message: { role: 'user', content: '[ksf:ticket=42] Build the poll page' } });
+    const userBlocks = JSON.stringify({ type: 'user', timestamp: '2026-12-07T00:00:00Z', message: { role: 'user', content: [{ type: 'text', text: '[ksf:ticket=9] x' }] } });
+    expect(parseTranscript(user).ticket).toBe(42);
+    expect(parseTranscript(userBlocks).ticket).toBe(9);
+    expect(parseTranscript('').ticket).toBeUndefined();
+  });
+});

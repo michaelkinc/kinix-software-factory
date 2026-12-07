@@ -23,7 +23,13 @@ export interface TranscriptUsage {
   startedAt?: string;
   endedAt?: string;
   durationMs: number;
+  /** Ticket from the `[ksf:ticket=N]` marker the pipeline puts at the start of every agent prompt. */
+  ticket?: number;
 }
+
+/** Marker the run workflow prefixes to every agent prompt so the ledger can attribute cost. */
+export const TICKET_MARKER = (n: number) => `[ksf:ticket=${n}]`;
+const TICKET_MARKER_RE = /\[ksf:ticket=(\d+)\]/;
 
 interface RawUsage {
   input_tokens?: number;
@@ -37,6 +43,7 @@ export function parseTranscript(jsonl: string, config?: Pick<KsfConfig, 'pricing
   const latest = new Map<string, { model: string; usage: RawUsage }>();
   let first: string | undefined;
   let last: string | undefined;
+  let ticket: number | undefined;
   for (const line of jsonl.split('\n')) {
     if (!line.trim()) continue;
     let row: any;
@@ -50,6 +57,11 @@ export function parseTranscript(jsonl: string, config?: Pick<KsfConfig, 'pricing
       if (!last || row.timestamp > last) last = row.timestamp;
     }
     const msg = row.message;
+    if (ticket === undefined && row.type === 'user') {
+      const content = typeof msg?.content === 'string' ? msg.content : Array.isArray(msg?.content) ? msg.content.map((c: any) => c?.text ?? '').join('\n') : '';
+      const m = TICKET_MARKER_RE.exec(content.slice(0, 2000));
+      if (m) ticket = Number(m[1]);
+    }
     if (row.type !== 'assistant' || !msg?.usage || !msg.model) continue;
     const id: string = msg.id ?? `${row.uuid ?? latest.size}`;
     const prev = latest.get(id);
@@ -81,7 +93,7 @@ export function parseTranscript(jsonl: string, config?: Pick<KsfConfig, 'pricing
     totalTokens += m.input + m.output + m.cacheRead + m.cacheWrite5m + m.cacheWrite1h;
   }
   const durationMs = first && last ? Date.parse(last) - Date.parse(first) : 0;
-  return { byModel, totalCostUsd, totalTokens, messages: latest.size, startedAt: first, endedAt: last, durationMs };
+  return { byModel, totalCostUsd, totalTokens, messages: latest.size, startedAt: first, endedAt: last, durationMs, ticket };
 }
 
 /**

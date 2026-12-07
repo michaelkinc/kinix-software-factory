@@ -1,0 +1,60 @@
+# Kinix Software Factory — project configuration. Changes go through a reviewed PR (it is a sensitive path).
+version: 1
+project:
+  name: "{{name}}"
+  description: "{{one line}}"
+github:
+  owner: "{{owner}}"
+  repo: "{{repo}}"
+  # project_number is written by ksf_setup
+branches:
+  develop: develop
+  production: master
+
+# Areas map paths to the developer agent and the command that gates them.
+# verify must be non-interactive, run lint + typecheck + tests for the area, and exit non-zero on failure.
+areas:
+  backend:
+    paths: ["server/**"]
+    agent: backend
+    verify: "cd server && npm ci --silent && npm run lint && npm test"
+  frontend:
+    paths: ["web/**"]
+    agent: frontend
+    verify: "cd web && npm ci --silent && npm run check && npm test"
+
+models:
+  architect: { model: opus, effort: high }
+  developer:
+    S: { model: sonnet, effort: medium }
+    M: { model: sonnet, effort: high }
+    L: { model: opus, effort: high }
+  reviewer: { model: opus, effort: high }   # a different model than the developer
+  qa: { model: sonnet, effort: medium }
+
+loops:
+  verify_fix: { max_rounds: 2 }
+  review_fix: { max_rounds: 3 }
+  qa_fix: { max_rounds: 2 }
+
+escalation:
+  ladder:
+    - { after_round: 1, effort: high }
+    - { after_round: 2, model: opus, effort: xhigh }
+  stuck_detection: true   # the same failure twice in a row jumps one rung
+
+budget:
+  usd_per_ticket: 25
+
+policy:
+  automerge: low          # none | low | low+medium
+  max_diff_lines_low: 300
+  require_ci: true
+
+release:
+  suggest_after: 5
+
+environments:
+  preview_port_base: 8100   # preview of PR/ticket N runs on 8100 + N
+  staging_port: 8080
+  production_port: 8000

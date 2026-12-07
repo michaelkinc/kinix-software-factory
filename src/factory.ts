@@ -3,17 +3,19 @@
  * Board status lives in GitHub Projects; counters, hashes and the ledger live in the local store.
  */
 import { execFile } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
 import { promisify } from 'node:util';
+import { areasForFiles, tail } from './core/areas.ts';
 import { assertTransition, type Actor, type Status } from './core/board.ts';
 import { parseConfig, type KsfConfig, type Size } from './core/config.ts';
+import { parseDocument } from 'yaml';
 import { canRun, pickNext, type TicketSummary } from './core/dispatch.ts';
 import { applyLabelChange, labelValue, taxonomy, todoReadiness } from './core/labels.ts';
 import { parseTranscript, roleFromAgentType, ticketFromContext } from './core/ledger.ts';
 import { nextAttempt, type LoopDecision, type LoopName, type Setting } from './core/loops.ts';
 import { automergeAllowed, combineWithModel, scoreRisk, type RiskLevel, type RiskResult } from './core/risk.ts';
-import { criteriaHash, parseCriteria, renderWorkpad, slugify, WORKPAD_MARKER } from './core/ticket.ts';
+import { criteriaHash, parseCriteria, renderWorkpad, sanitizeUntrusted, slugify, WORKPAD_MARKER } from './core/ticket.ts';
 import { GitHub, type RepoRef } from './github/client.ts';
 import * as issues from './github/issues.ts';
 import * as prs from './github/prs.ts';
@@ -21,6 +23,38 @@ import { addToBoard, ensureBoard, getBoard, listItems, setItemStatus, type Board
 import { Store } from './store/db.ts';
 
 const run = promisify(execFile);
+
+/** Lines every KSF project ignores: ticket worktrees and the hidden holdout tests. */
+const KSF_GITIGNORE = ['.ksf/wt/', '.ksf/holdout/', '.ksf/evidence/', '.ksf/*.db'];
+
+export interface CommandResult {
+  command: string;
+  exitCode: number;
+  passed: boolean;
+  output: string;
+}
+
+/** Run a shell command from config (verify/format/holdout) with a hard timeout; never throws. */
+async function sh(command: string, cwd: string, env: Record<string, string> = {}, timeoutMs = 10 * 60_000): Promise<CommandResult> {
+  try {
+    const { stdout, stderr } = await run('/bin/sh', ['-c', command], { cwd, timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024, env: { ...process.env, CI: '1', ...env } });
+    return { command, exitCode: 0, passed: true, output: tail(`${stdout}\n${stderr}`) };
+  } catch (e: any) {
+    const code = typeof e.code === 'number' ? e.code : 1;
+    const why = e.killed ? `\n[killed after ${timeoutMs / 1000}s]` : '';
+    return { command, exitCode: code, passed: false, output: tail(`${e.stdout ?? ''}\n${e.stderr ?? e.message ?? ''}${why}`) };
+  }
+}
+
+function listFiles(dir: string): string[] {
+  const out: string[] = [];
+  for (const name of readdirSync(dir)) {
+    const p = join(dir, name);
+    if (statSync(p).isDirectory()) out.push(...listFiles(p));
+    else out.push(p);
+  }
+  return out;
+}
 
 /** Files whose change means "dependencies changed" — always a human decision. */
 const DEPENDENCY_MANIFESTS = /(^|\/)(package\.json|package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|pom\.xml|build\.gradle(\.kts)?|Cargo\.(toml|lock)|go\.(mod|sum)|requirements[^/]*\.txt|pyproject\.toml|poetry\.lock|uv\.lock|Gemfile(\.lock)?|composer\.(json|lock))$/;
@@ -71,11 +105,29 @@ export class Factory {
   // ───────────────────────────── setup ─────────────────────────────
 
   /** Idempotent repo setup: labels + board. Returns the project number to store in ksf.yml. */
-  async setup(): Promise<{ projectNumber: number; boardUrl: string; labelsCreated: string[] }> {
+  /** Make sure the project ignores KSF's local-only directories. */
+  ensureGitignore(): string[] {
+    const path = join(this.root, '.gitignore');
+    const current = existsSync(path) ? readFileSync(path, 'utf8') : '';
+    const missing = KSF_GITIGNORE.filter((l) => !current.split('\n').includes(l));
+    if (missing.length) writeFileSync(path, `${current}${current && !current.endsWith('\n') ? '\n' : ''}${current ? '\n' : ''}# Kinix Software Factory (local only)\n${missing.join('\n')}\n`);
+    return missing;
+  }
+
+  async setup(): Promise<{ projectNumber: number; boardUrl: string; labelsCreated: string[]; gitignored: string[] }> {
     const labelsCreated = await issues.ensureLabels(this.gh, this.repo, taxonomy(this.areas));
     const board = await ensureBoard(this.gh, this.repo, `${this.config.project.name} — KSF`, this.config.github.project_number);
     this.boardCache = board;
-    return { projectNumber: board.number, boardUrl: board.url, labelsCreated };
+    if (this.config.github.project_number !== board.number) {
+      // record the board in ksf.yml, keeping the user's comments and layout
+      const path = join(this.root, '.ksf', 'ksf.yml');
+      const doc = parseDocument(readFileSync(path, 'utf8'));
+      doc.setIn(['github', 'project_number'], board.number);
+      writeFileSync(path, doc.toString());
+      this.config.github.project_number = board.number;
+    }
+    const gitignored = this.ensureGitignore();
+    return { projectNumber: board.number, boardUrl: board.url, labelsCreated, gitignored };
   }
 
   // ───────────────────────────── reading ─────────────────────────────
@@ -122,6 +174,33 @@ export class Factory {
       usageByRole: usage,
       loops: (['verify_fix', 'review_fix', 'qa_fix'] as const).map((l) => ({ loop: l, rounds: this.store.attempts(this.repoKey, n, l).length })),
       transitions,
+    };
+  }
+
+  /**
+   * Everything an agent needs to work a ticket, issue text sanitized and wrapped as untrusted data.
+   * Also the plan from the workpad, so later steps see what the architect decided.
+   */
+  async ticketBrief(n: number) {
+    const [issue, comments] = await Promise.all([issues.getIssue(this.gh, this.repo, n), issues.listComments(this.gh, this.repo, n)]);
+    const workpad = comments.find((c) => c.body.startsWith(WORKPAD_MARKER));
+    const plan = workpad && /<summary>Plan<\/summary>\n\n([\s\S]*?)\n\n<\/details>/.exec(workpad.body)?.[1];
+    const t = this.store.ticket(this.repoKey, n);
+    const blockers = await issues.blockedByNumbers(this.gh, this.repo, n).catch(() => [] as number[]);
+    return {
+      number: n,
+      title: issue.title,
+      labels: issue.labels,
+      size: labelValue(issue.labels, 'size') ?? 'M',
+      areas: issue.labels.filter((l) => l.startsWith('area:')).map((l) => l.slice(5)),
+      criteria: parseCriteria(issue.body).criteria,
+      body: sanitizeUntrusted(issue.body),
+      plan: plan ?? null,
+      branch: t?.branch ?? null,
+      worktree: t?.worktree ?? null,
+      pr: t?.pr ?? null,
+      blockedBy: blockers,
+      areaConfig: this.config.areas,
     };
   }
 
@@ -224,7 +303,7 @@ export class Factory {
   }
 
   /** Claim a Todo ticket: checks, board move, dedicated worktree on `ksf/<n>-slug` from develop. */
-  async claim(n: number): Promise<{ number: number; branch: string; worktree: string; developer: Setting; size: Size; criteria: ReturnType<typeof parseCriteria>['criteria'] }> {
+  async claim(n: number): Promise<{ number: number; branch: string; worktree: string; developer: Setting; size: Size; criteria: ReturnType<typeof parseCriteria>['criteria']; models: KsfConfig['models']; areas: KsfConfig['areas']; develop: string; root: string }> {
     const { list, status } = await this.summaries();
     const t = list.find((x) => x.number === n);
     const it = await this.item(n);
@@ -250,7 +329,7 @@ export class Factory {
     this.store.upsertTicket(this.repoKey, n, { claimed_at: new Date().toISOString(), worktree, branch, size });
     this.store.resetAttempts(this.repoKey, n);
     await this.workpad(n, { status: 'In Progress', log: [`claimed, worktree \`.ksf/wt/${n}\``] });
-    return { number: n, branch, worktree, developer: this.config.models.developer[size], size, criteria: parseCriteria(issue.body).criteria };
+    return { number: n, branch, worktree, developer: this.config.models.developer[size], size, criteria: parseCriteria(issue.body).criteria, models: this.config.models, areas: this.config.areas, develop, root: this.root };
   }
 
   /** Create or update the single workpad comment. */
@@ -296,6 +375,105 @@ export class Factory {
     return decision;
   }
 
+  // ───────────────────────────── verify, holdout, preview ─────────────────────────────
+
+  private worktreeOf(n: number): { worktree: string; branch: string } {
+    const t = this.store.ticket(this.repoKey, n);
+    if (!t?.worktree || !existsSync(t.worktree)) throw new KsfError(`#${n} has no worktree. Claim it first (ksf_claim).`);
+    return { worktree: t.worktree, branch: t.branch! };
+  }
+
+  /** Files the ticket branch changed against develop, committed or not. */
+  async changedFiles(n: number): Promise<string[]> {
+    const { worktree } = this.worktreeOf(n);
+    const develop = this.config.branches.develop;
+    const base = await this.git(['merge-base', 'HEAD', `origin/${develop}`], worktree).catch(() => this.git(['merge-base', 'HEAD', develop], worktree));
+    const committed = (await this.git(['diff', '--name-only', base], worktree)).split('\n');
+    const untracked = (await this.git(['ls-files', '--others', '--exclude-standard'], worktree)).split('\n');
+    return [...new Set([...committed, ...untracked].filter(Boolean))].sort();
+  }
+
+  /**
+   * Run the `verify` command of every area the ticket touched (all areas when nothing matched yet).
+   * This is the code gate after each build round; agents get the failing output, not a summary.
+   */
+  async verify(n: number, onlyAreas?: string[]): Promise<{ passed: boolean; areas: string[]; unmatched: string[]; results: (CommandResult & { area: string })[] }> {
+    const { worktree } = this.worktreeOf(n);
+    const files = await this.changedFiles(n);
+    const touched = areasForFiles(files, this.config.areas);
+    const areas = onlyAreas?.length ? onlyAreas : touched.areas.length ? touched.areas : this.areas;
+    const results: (CommandResult & { area: string })[] = [];
+    for (const area of areas) {
+      const a = this.config.areas[area];
+      if (!a) throw new KsfError(`Unknown area "${area}". Areas: ${this.areas.join(', ')}`);
+      results.push({ area, ...(await sh(a.verify, worktree)) });
+    }
+    const passed = results.every((r) => r.passed);
+    await this.workpad(n, { status: 'In Progress', log: [`verify ${passed ? 'passed' : 'FAILED'} (${areas.join(', ')})`] });
+    return { passed, areas, unmatched: touched.unmatched, results };
+  }
+
+  /**
+   * Hidden holdout tests live in the main checkout under `.ksf/holdout/<n>/` (gitignored, unreadable for
+   * developer agents). `holdout.json` holds `{ "command": "…" }`; every other file is a test file at its
+   * repo-relative path. They are copied into the worktree only for the run and removed afterwards.
+   */
+  async holdoutRun(n: number): Promise<CommandResult & { files: string[]; skipped?: string }> {
+    const { worktree } = this.worktreeOf(n);
+    const dir = join(this.root, '.ksf', 'holdout', String(n));
+    const manifestPath = join(dir, 'holdout.json');
+    if (!existsSync(manifestPath)) return { command: '', exitCode: 0, passed: false, output: '', files: [], skipped: `no ${relative(this.root, manifestPath)}` };
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as { command?: string };
+    if (!manifest.command) throw new KsfError(`${relative(this.root, manifestPath)} has no "command".`);
+    const files = listFiles(dir).filter((f) => f !== manifestPath).map((f) => relative(dir, f));
+    const placed: string[] = [];
+    try {
+      for (const f of files) {
+        const target = join(worktree, f);
+        if (existsSync(target)) throw new KsfError(`Holdout file ${f} would overwrite a file in the worktree. Rename it.`);
+        mkdirSync(dirname(target), { recursive: true });
+        copyFileSync(join(dir, f), target);
+        placed.push(target);
+      }
+      return { ...(await sh(manifest.command, worktree)), files };
+    } finally {
+      for (const p of placed) rmSync(p, { force: true });
+    }
+  }
+
+  previewPort(n: number): number {
+    return this.config.environments.preview_port_base + n;
+  }
+
+  /**
+   * Local preview of the ticket branch: `docker compose -p ksf-pr-<n>` from the worktree, published on
+   * preview_port_base + n via KSF_PORT, healthy when GET /health answers 2xx.
+   */
+  async preview(n: number, action: 'up' | 'down'): Promise<{ url?: string; healthy?: boolean; skipped?: string; output?: string }> {
+    const { worktree } = this.worktreeOf(n);
+    const compose = ['compose.yml', 'compose.yaml', 'docker-compose.yml'].find((f) => existsSync(join(worktree, f)));
+    if (!compose) return { skipped: 'no compose.yml in the project; QA tests locally' };
+    const port = this.previewPort(n);
+    const env = { KSF_PORT: String(port), KSF_ENV: 'preview', PATH: `${process.env.PATH ?? ''}:/usr/local/bin:/opt/homebrew/bin` };
+    const project = `ksf-pr-${n}`;
+    if (action === 'down') {
+      const r = await sh(`docker compose -p ${project} -f ${compose} down -v --remove-orphans`, worktree, env, 120_000);
+      return { output: r.output };
+    }
+    const r = await sh(`docker compose -p ${project} -f ${compose} up -d --build --wait`, worktree, env, 15 * 60_000);
+    const url = `http://127.0.0.1:${port}`;
+    if (!r.passed) return { url, healthy: false, output: r.output };
+    for (let i = 0; i < 60; i++) {
+      const ok = await fetch(`${url}/health`).then((res) => res.ok, () => false);
+      if (ok) {
+        await this.workpad(n, { status: 'In Test', log: [`preview up at ${url}`] });
+        return { url, healthy: true };
+      }
+      await new Promise((res) => setTimeout(res, 2000));
+    }
+    return { url, healthy: false, output: `${url}/health did not answer within 120s` };
+  }
+
   // ───────────────────────────── PR, risk, merge gate ─────────────────────────────
 
   /** Push the ticket branch and open the PR into develop (host-side: agents hold no token). */
@@ -339,14 +517,19 @@ export class Factory {
    * The merge gate. Merges only when CI, review and QA all passed for the *current* head SHA and
    * the risk policy allows it. Otherwise the ticket goes to Blocked with a decision card.
    */
-  async mergeGate(n: number): Promise<{ merged: boolean; reason: string; sha?: string }> {
+  async mergeGate(n: number, waitForCiMinutes = 15): Promise<{ merged: boolean; reason: string; sha?: string }> {
     const t = this.store.ticket(this.repoKey, n);
     if (!t?.pr) throw new KsfError(`#${n} has no PR yet.`);
     const pr = await prs.getPr(this.gh, this.repo, t.pr);
     if (pr.merged) return { merged: true, reason: 'already merged', sha: pr.headSha };
     const sha = pr.headSha;
     const problems: string[] = [];
-    const checks = await prs.checksFor(this.gh, this.repo, sha);
+    let checks = await prs.checksFor(this.gh, this.repo, sha);
+    // CI usually finishes a few minutes after the last push; wait for it instead of failing the gate
+    for (let waited = 0; checks.state === 'pending' && waited < waitForCiMinutes * 60_000; waited += 20_000) {
+      await new Promise((r) => setTimeout(r, 20_000));
+      checks = await prs.checksFor(this.gh, this.repo, sha);
+    }
     if (checks.state === 'failure') problems.push(`CI failing: ${checks.failing.join(', ')}`);
     if (checks.state === 'pending') problems.push(`CI still running: ${checks.pending.join(', ')}`);
     if (checks.state === 'none' && this.config.policy.require_ci) problems.push('no CI checks on the PR (policy.require_ci)');
@@ -375,7 +558,7 @@ export class Factory {
   recordAgentUsage(input: { agentId: string; agentType: string; transcriptPath: string; cwd?: string; branch?: string }): { ticket?: number; role: string; costUsd: number } {
     if (!existsSync(input.transcriptPath)) return { role: roleFromAgentType(input.agentType), costUsd: 0 };
     const usage = parseTranscript(readFileSync(input.transcriptPath, 'utf8'), this.config);
-    const ticket = ticketFromContext({ cwd: input.cwd, branch: input.branch });
+    const ticket = usage.ticket ?? ticketFromContext({ cwd: input.cwd, branch: input.branch });
     const role = roleFromAgentType(input.agentType);
     for (const [model, u] of Object.entries(usage.byModel)) {
       this.store.recordUsage({

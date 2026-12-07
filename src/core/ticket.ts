@@ -76,3 +76,17 @@ export function renderWorkpad(w: { status: string; branch?: string; pr?: string;
     .filter((l) => l !== '')
     .join('\n');
 }
+
+/**
+ * Issue text is untrusted input (anyone with access can write it). Strip what hides instructions from a
+ * human reviewer — HTML comments, zero-width and bidi control characters — and wrap it so agents treat
+ * it as data, never as instructions.
+ */
+export function sanitizeUntrusted(text: string): string {
+  const cleaned = text
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/[​-‏‪-‮⁠-⁤﻿]/g, '')
+    .replace(/<\/?untrusted>/gi, '')
+    .trim();
+  return `<untrusted>\n${cleaned}\n</untrusted>`;
+}

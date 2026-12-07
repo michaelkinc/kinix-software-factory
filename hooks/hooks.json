@@ -1,0 +1,25 @@
+{
+  "description": "KSF guards (fail closed) and the zero-token cost ledger. Both are no-ops outside KSF projects.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Read|Grep|Glob|Edit|Write|MultiEdit|NotebookEdit",
+        "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/guard.mjs\"", "timeout": 10, "onFailure": "block" }]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "matcher": "^ksf:",
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "plugin:ksf:ksf",
+            "tool": "ksf_record_usage",
+            "input": { "agent_id": "${agent_id}", "agent_type": "${agent_type}", "agent_transcript_path": "${agent_transcript_path}", "cwd": "${cwd}" },
+            "onFailure": "continue"
+          }
+        ]
+      }
+    ]
+  }
+}

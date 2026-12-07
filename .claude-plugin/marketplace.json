@@ -1,0 +1,7 @@
+{
+  "name": "kinix",
+  "owner": { "name": "Michael Kinc" },
+  "plugins": [
+    { "name": "ksf", "source": "./", "description": "Kinix Software Factory" }
+  ]
+}
