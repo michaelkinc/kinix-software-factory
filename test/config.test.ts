@@ -1,0 +1,61 @@
+import { describe, expect, it } from './expect.ts';
+import { ConfigError, parseConfig, priceFor } from '../src/core/config.ts';
+
+const MINIMAL = `
+version: 1
+project: { name: lunch }
+github: { owner: me, repo: lunch }
+areas:
+  backend: { paths: ["api/**"], agent: "ksf:backend", verify: "npm test" }
+`;
+
+describe('parseConfig', () => {
+  it('fills every default from a minimal file', () => {
+    const c = parseConfig(MINIMAL);
+    expect(c.branches).toEqual({ develop: 'develop', production: 'master' });
+    expect(c.loops.review_fix.max_rounds).toBe(3);
+    expect(c.loops.verify_fix.max_rounds).toBe(2);
+    expect(c.models.developer.L.model).toBe('opus');
+    expect(c.policy.automerge).toBe('none');
+    expect(c.policy.sensitive_paths).toContain('.claude/**');
+    expect(c.escalation.ladder).toHaveLength(2);
+    expect(c.bugs.auto_todo).toEqual(['regression']);
+    expect(c.environments.staging_port).toBe(8080);
+  });
+
+  it('keeps explicit overrides', () => {
+    const c = parseConfig(MINIMAL + `\nloops: { review_fix: { max_rounds: 5 } }\npolicy: { automerge: low }\n`);
+    expect(c.loops.review_fix.max_rounds).toBe(5);
+    expect(c.loops.qa_fix.max_rounds).toBe(2);
+    expect(c.policy.automerge).toBe('low');
+  });
+
+  it('reports every problem with its path', () => {
+    try {
+      parseConfig(`version: 2\nproject: {}\ngithub: { owner: me, repo: x }\nareas: { Backend: { paths: [], agent: a, verify: v } }`);
+      expect.unreachable();
+    } catch (e) {
+      expect(e).toBeInstanceOf(ConfigError);
+      const msg = (e as ConfigError).issues.join('\n');
+      expect(msg).toMatch(/version/);
+      expect(msg).toMatch(/project\.name/);
+      expect(msg).toMatch(/areas/);
+    }
+  });
+
+  it('rejects an escalation step that changes nothing', () => {
+    expect(() => parseConfig(MINIMAL + `\nescalation: { ladder: [ { after_round: 1 } ] }\n`)).toThrow(/must change the model or the effort/);
+  });
+
+  it('rejects YAML syntax errors as ConfigError', () => {
+    expect(() => parseConfig('version: [1')).toThrow(ConfigError);
+  });
+});
+
+describe('priceFor', () => {
+  it('uses project overrides before defaults', () => {
+    expect(priceFor({ pricing: {} }, 'claude-opus-5-5')?.input).toBe(4);
+    expect(priceFor({ pricing: { 'claude-opus-5-5': { input: 1, output: 2, cache_read: 0, cache_write_5m: 0, cache_write_1h: 0 } } }, 'claude-opus-5-5')?.input).toBe(1);
+    expect(priceFor({ pricing: {} }, 'unknown-model')).toBeUndefined();
+  });
+});
