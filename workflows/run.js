@@ -153,7 +153,7 @@ async function runTicket(n) {
   const { worktree, root, develop, models, areas: areaConfig } = c
   log(`#${n} claimed → ${c.branch} (size ${c.size}, developer ${c.developer.model}/${c.developer.effort})`)
   const ctx = `Ticket #${n}. Repository root: ${root}. Ticket worktree: ${worktree} (branch ${c.branch}, base ${develop}).`
-  const devFor = (area) => `ksf:${(areaConfig[area] && areaConfig[area].agent) || area}`
+  const devFor = (area) => `ksf:${String((areaConfig[area] && areaConfig[area].agent) || area).replace(/^ksf:/, '')}`
 
   // ── plan check ∥ hidden holdout tests (QA sees only the criteria, never the plan) ──
   phase('Plan')

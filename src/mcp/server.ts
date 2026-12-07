@@ -11,6 +11,7 @@ import { z } from 'zod';
 import { STATUSES } from '../core/board.ts';
 import { Factory } from '../factory.ts';
 import { currentBranch, findRepoRoot } from './root.ts';
+import { releaseExecute, releasePlan, rollback } from '../release.ts';
 
 const server = new McpServer({ name: 'ksf', version: '0.1.0' });
 
@@ -130,6 +131,18 @@ tool(
 );
 
 tool('ksf_merge_gate', 'Merge gate: squash-merges into develop only if CI, review and QA passed for the current head SHA and the risk policy allows automerge; otherwise blocks the ticket with a decision card for the human.', { number: n, wait_for_ci_minutes: z.number().int().min(0).max(60).default(15).describe('Wait this long for pending CI checks') }, ({ number, wait_for_ci_minutes }) => factory().mergeGate(number, wait_for_ci_minutes));
+
+// ── release ────────────────────────────────────────────────────────────────
+tool('ksf_release_plan', 'Release card: proposed semver (feature → minor, fixes → patch, first release v0.1.0), tickets since the last release, notes, staging state and the release gate (open release-blockers, failing staging, tickets in test).', { major: z.boolean().default(false).describe('Only when the human explicitly asked for a major release') }, ({ major }) => releasePlan(factory(), { major }));
+
+tool(
+  'ksf_release_execute',
+  'HUMAN DECISION: release the confirmed version — re-checks the gate, opens and merges the release PR develop → master (merge commit, SHA-pinned), tags, publishes the GitHub Release, labels tickets released:vX.Y.Z. Production deploys via Actions. Claude Code asks the user to confirm.',
+  { version: z.string().regex(/^v\d+\.\d+\.\d+$/), major: z.boolean().default(false) },
+  ({ version, major }) => releaseExecute(factory(), version, { major }),
+);
+
+tool('ksf_rollback', 'HUMAN DECISION: redeploy production at the previous release tag. Claude Code asks the user to confirm.', {}, () => rollback(factory()));
 
 // ── setup & hooks ──────────────────────────────────────────────────────────
 tool('ksf_setup', 'Idempotent repository setup: create the KSF label taxonomy and the GitHub Projects board with KSF columns. Returns the project number to store in .ksf/ksf.yml.', {}, () => factory().setup());

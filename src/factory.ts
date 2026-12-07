@@ -137,9 +137,13 @@ export class Factory {
   }
 
   private async item(n: number): Promise<BoardItem> {
-    const it = (await this.items()).find((i) => i.number === n);
-    if (!it) throw new KsfError(`#${n} is not on the board.`);
-    return it;
+    // Projects v2 lists a freshly added item only after a short delay — retry before giving up
+    for (let attempt = 0; ; attempt++) {
+      const it = (await this.items()).find((i) => i.number === n);
+      if (it) return it;
+      if (attempt >= 5) throw new KsfError(`#${n} is not on the board.`);
+      await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
+    }
   }
 
   async overview(): Promise<{ counts: Record<string, number>; columns: Record<string, { number: number; title: string; labels: string[] }[]> }> {
@@ -337,7 +341,8 @@ export class Factory {
     const issue = await issues.getIssue(this.gh, this.repo, n);
     const t = this.store.ticket(this.repoKey, n);
     const existing = (await issues.listComments(this.gh, this.repo, n)).find((c) => c.body.startsWith(WORKPAD_MARKER));
-    const prevLog = existing ? [...existing.body.matchAll(/^- (.+)$/gm)].map((m) => m[1]!).filter((l) => !/^\[[ x]\] AC/.test(l)) : [];
+    const logSection = existing ? existing.body.split('\n**Log**\n')[1] ?? '' : '';
+    const prevLog = [...logSection.matchAll(/^- (.+)$/gm)].map((m) => m[1]!);
     const prevPlan = existing && /<summary>Plan<\/summary>\n\n([\s\S]*?)\n\n<\/details>/.exec(existing.body)?.[1];
     const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
     const body = renderWorkpad({

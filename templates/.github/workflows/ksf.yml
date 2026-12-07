@@ -1,0 +1,55 @@
+# Kinix Software Factory CI/CD — the same for every stack.
+# Contract: Dockerfile (ARG GIT_SHA → ENV GIT_SHA), compose.yml publishing "${KSF_PORT}:<app port>",
+# GET /health (2xx) and GET /version (JSON with "sha"). Runs on the project's self-hosted runner (label: ksf).
+name: ksf
+
+on:
+  pull_request:
+    branches: [develop]
+  push:
+    branches: [develop, master]
+  workflow_dispatch: # /ksf:release --rollback redeploys production at an earlier release
+    inputs:
+      sha:
+        description: commit to deploy to production
+        required: true
+
+concurrency:
+  group: ksf-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  PATH: /usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin
+
+jobs:
+  build:
+    name: build + smoke
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: [self-hosted, ksf]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build, start and smoke-test the container
+        run: ./.ksf/deploy.sh ci ${{ github.sha }}
+
+  deploy:
+    name: deploy ${{ github.ref_name == 'master' && 'production' || 'staging' }}
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: [self-hosted, ksf]
+    environment: ${{ github.ref_name == 'master' && 'production' || 'staging' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deploy, read back /version, smoke, roll back on failure
+        run: ./.ksf/deploy.sh ${{ github.ref_name == 'master' && 'production' || 'staging' }} ${{ github.sha }}
+
+  rollback:
+    name: redeploy production at ${{ inputs.sha }}
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: [self-hosted, ksf]
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.sha }}
+      - name: Deploy the earlier release
+        run: ./.ksf/deploy.sh production ${{ inputs.sha }}

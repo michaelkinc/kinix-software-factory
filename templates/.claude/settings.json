@@ -4,7 +4,9 @@
   "permissions": {
     "ask": [
       "mcp__plugin_ksf_ksf__ksf_ticket_approve",
-      "mcp__plugin_ksf_ksf__ksf_unblock"
+      "mcp__plugin_ksf_ksf__ksf_unblock",
+      "mcp__plugin_ksf_ksf__ksf_release_execute",
+      "mcp__plugin_ksf_ksf__ksf_rollback"
     ]
   }
 }
