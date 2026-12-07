@@ -1,0 +1,10 @@
+{
+  "hooks": {
+    "SubagentStart": [ { "hooks": [ { "type": "command", "command": "node ${CLAUDE_PLUGIN_ROOT}/hooks/log.mjs start" } ] } ],
+    "SubagentStop": [
+      { "hooks": [ { "type": "command", "command": "node ${CLAUDE_PLUGIN_ROOT}/hooks/log.mjs stop" } ] },
+      { "matcher": "ksfspike:worker", "hooks": [ { "type": "mcp_tool", "server": "plugin:ksfspike:probe", "tool": "record", "input": { "event": "subagent_stop", "agent_type": "${agent_type}", "transcript": "${agent_transcript_path}" } } ] }
+    ],
+    "PreToolUse": [ { "matcher": "Bash", "hooks": [ { "type": "command", "command": "node ${CLAUDE_PLUGIN_ROOT}/hooks/log.mjs pretool", "onFailure": "block" } ] } ]
+  }
+}

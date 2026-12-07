@@ -1,0 +1,10 @@
+node_modules/
+dist/
+*.log
+.DS_Store
+.env*
+*.pem
+coverage/
+
+# Local-only working notes (research, roadmap) — never committed
+.private/
