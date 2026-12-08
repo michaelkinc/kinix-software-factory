@@ -15,5 +15,5 @@ Run each check, then print one table: check, ✅/⚠️/❌, detail, fix. Fix no
 6. **Gitignore**: `.ksf/wt/`, `.ksf/holdout/`, `.ksf/evidence/` are ignored.
 7. **Chief**: `.claude/settings.json` has `"agent": "ksf:chief"` and `permissions.ask` for `ksf_ticket_approve` and `ksf_unblock`.
 8. **Docker**: `docker info` answers (needed for previews).
-9. **Runner**: `gh api repos/{owner}/{repo}/actions/runners` lists an online self-hosted runner (needed for staging/production deploys).
+9. **Deploy target**: `ksf_environments` shows `deploy.host`; `ssh -o BatchMode=yes <host> docker info` answers; `gh api repos/{owner}/{repo}/actions/runners` lists an online runner — if not, propose `ksf_runner_register`.
 10. **Verify commands**: for each area in ksf.yml, the `verify` command exists on PATH (do not run it).

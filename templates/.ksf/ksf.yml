@@ -54,7 +54,13 @@ policy:
 release:
   suggest_after: 5
 
+# Where staging and production run: an SSH host with Docker. KSF registers the project's self-hosted
+# GitHub Actions runner there (ksf_runner_register); CI then deploys develop → staging, master → production.
+deploy:
+  host: "{{ssh host, e.g. michael--mac-mini or deploy@203.0.113.10}}"
+  # public_host: lunch.example.com   # what users open, if different from host
+
 environments:
-  preview_port_base: 8100   # preview of PR/ticket N runs on 8100 + N
+  preview_port_base: 8100   # preview of PR/ticket N runs on 8100 + N (on the factory machine)
   staging_port: 8080
   production_port: 8000

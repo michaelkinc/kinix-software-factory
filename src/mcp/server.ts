@@ -12,6 +12,7 @@ import { STATUSES } from '../core/board.ts';
 import { Factory } from '../factory.ts';
 import { currentBranch, findRepoRoot } from './root.ts';
 import { releaseExecute, releasePlan, rollback } from '../release.ts';
+import { bootstrap } from '../bootstrap.ts';
 
 const server = new McpServer({ name: 'ksf', version: '0.1.0' });
 
@@ -144,8 +145,35 @@ tool(
 
 tool('ksf_rollback', 'HUMAN DECISION: redeploy production at the previous release tag. Claude Code asks the user to confirm.', {}, () => rollback(factory()));
 
+// ── deploy target ──────────────────────────────────────────────────────────
+tool('ksf_environments', 'Where this project runs: deploy host (from ksf.yml deploy.host) and the preview, staging and production URLs.', {}, () => factory().environments());
+
+tool('ksf_runner_register', 'Register (idempotent) the self-hosted GitHub Actions runner for this repo on deploy.host so CI can deploy staging and production there. Needs SSH access to the host and Docker on it.', {}, () => factory().registerRunner());
+
 // ── retro ──────────────────────────────────────────────────────────────────
 tool('ksf_retro_data', 'Retro input: recurring problems since the last retro (repeated review findings, QA failures, verify failures, block reasons, escalations) priced by their fix rounds, headline KPIs, cost by role, most expensive tickets, and docs/retro/lessons.md.', { since: z.string().regex(/^\d{4}-\d{2}-\d{2}/).optional() }, ({ since }) => factory().retroData(since));
+
+tool(
+  'ksf_bootstrap',
+  'HUMAN DECISION (/ksf:new, after the design and story map are approved): turn the current folder into a KSF project — git repo, ksf.yml from the interview, chief settings, CI/CD, GitHub repo with master + develop, labels and board, runner on the deploy host. Only after the user said yes to the repo name and owner.',
+  {
+    owner: z.string().min(1),
+    repo: z.string().regex(/^[A-Za-z0-9._-]+$/),
+    name: z.string().min(1),
+    description: z.string().min(3),
+    areas: z.record(z.string(), z.object({ paths: z.array(z.string()).min(1), agent: z.enum(['backend', 'frontend']), verify: z.string().min(1), format: z.string().optional() })),
+    deploy_host: z.string().optional().describe('SSH host with Docker for staging + production'),
+    staging_port: z.number().int().optional(),
+    production_port: z.number().int().optional(),
+    private: z.boolean().default(true),
+  },
+  (a) =>
+    bootstrap({
+      root: findRepoRoot() ?? process.env.CLAUDE_PROJECT_DIR ?? process.cwd(),
+      owner: a.owner, repo: a.repo, name: a.name, description: a.description, areas: a.areas,
+      deployHost: a.deploy_host, stagingPort: a.staging_port, productionPort: a.production_port, private: a.private,
+    }),
+);
 
 // ── setup & hooks ──────────────────────────────────────────────────────────
 tool('ksf_setup', 'Idempotent repository setup: create the KSF label taxonomy and the GitHub Projects board with KSF columns. Returns the project number to store in .ksf/ksf.yml.', {}, () => factory().setup());

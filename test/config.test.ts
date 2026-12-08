@@ -68,3 +68,17 @@ describe('templates', () => {
     expect(cfg.policy.automerge).toBe('low');
   });
 });
+
+describe('bootstrap', () => {
+  it('fills the ksf.yml template from the interview and keeps comments', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { renderKsfYml } = await import('../src/bootstrap.ts');
+    const tpl = readFileSync(new URL('../templates/.ksf/ksf.yml', import.meta.url), 'utf8');
+    const out = renderKsfYml(tpl, { owner: 'me', repo: 'lunch', name: 'Lunch', description: 'Team lunch voting', areas: { backend: { paths: ['api/**'], agent: 'backend', verify: 'npm test' } }, deployHost: 'mini', stagingPort: 8080, productionPort: 8000 });
+    const cfg = parseConfig(out);
+    expect(cfg.github).toMatchObject({ owner: 'me', repo: 'lunch' });
+    expect(Object.keys(cfg.areas)).toEqual(['backend']);
+    expect(cfg.deploy.host).toBe('mini');
+    expect(out).toMatch(/# Areas map paths/);
+  });
+});

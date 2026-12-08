@@ -559,6 +559,35 @@ export class Factory {
     return { merged: true, reason: `merged (risk ${risk.level})`, sha: merged.sha };
   }
 
+  // ───────────────────────────── deploy target ─────────────────────────────
+
+  /** Where each environment of this project lives (from ksf.yml deploy + environments). */
+  environments() {
+    const e = this.config.environments;
+    const host = this.config.deploy.host;
+    const pub = this.config.deploy.public_host ?? host?.replace(/^.*@/, '');
+    return {
+      deployHost: host ?? null,
+      preview: `http://127.0.0.1:${e.preview_port_base}+N (on this machine)`,
+      staging: pub ? `http://${pub}:${e.staging_port}` : null,
+      production: pub ? `http://${pub}:${e.production_port}` : null,
+    };
+  }
+
+  /**
+   * Register (idempotently) the project's self-hosted runner on deploy.host as a launchd/systemd-less
+   * user service. The registration token is fetched host-side and never stored.
+   */
+  async registerRunner(): Promise<{ host: string; output: string; runners: { name: string; status: string }[] }> {
+    const host = this.config.deploy.host;
+    if (!host) throw new KsfError('No deploy target: set deploy.host in .ksf/ksf.yml (an SSH host with Docker), e.g. deploy: { host: my-server }.');
+    const script = process.env.CLAUDE_PLUGIN_ROOT ? join(process.env.CLAUDE_PLUGIN_ROOT, 'scripts', 'runner-register.sh') : new URL('../scripts/runner-register.sh', import.meta.url).pathname;
+    const r = await sh(`"${script}" "${this.repoKey}" "${host}"`, this.root, {}, 5 * 60_000);
+    if (!r.passed) throw new KsfError(`Runner registration on ${host} failed:\n${r.output}`);
+    const list = await this.gh.rest<any>('GET', `repos/${this.repoKey}/actions/runners`);
+    return { host, output: r.output, runners: (list.runners ?? []).map((x: any) => ({ name: x.name, status: x.status })) };
+  }
+
   // ───────────────────────────── retro ─────────────────────────────
 
   /** Retro input: recurring problems since the last retro (from docs/retro/lessons.md) plus the lessons registry. */

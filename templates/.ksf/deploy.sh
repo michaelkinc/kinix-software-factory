@@ -13,6 +13,9 @@ case "$ENV_NAME" in
   production) PORT="$(port_of production_port)"; PORT="${PORT:-8000}"; PROJECT="${REPO}-production" ;;
   *) echo "unknown environment $ENV_NAME" >&2; exit 2 ;;
 esac
+if [ ! -f compose.yml ] && [ ! -f compose.yaml ] && [ ! -f docker-compose.yml ]; then
+  echo "no compose.yml yet (the walking-skeleton ticket adds it) — nothing to build or deploy"; exit 0
+fi
 STATE_DIR="${HOME}/ksf/deploys"; mkdir -p "$STATE_DIR"
 LAST="${STATE_DIR}/${PROJECT}.last"
 

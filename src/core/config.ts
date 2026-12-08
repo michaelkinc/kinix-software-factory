@@ -133,6 +133,16 @@ export const KsfConfigSchema = z.object({
       production_port: z.number().int().default(8000),
     })
     .prefault({}),
+  /**
+   * Where staging and production run: an SSH host with Docker that hosts the project's self-hosted
+   * GitHub Actions runner (label "ksf"). Previews always run on the machine running the factory.
+   */
+  deploy: z
+    .object({
+      host: z.string().min(1).optional().describe('SSH host of the deploy server, e.g. a tailnet name or user@1.2.3.4'),
+      public_host: z.string().min(1).optional().describe('Hostname users open (default: host without user@)'),
+    })
+    .prefault({}),
   pricing: z.record(z.string(), PriceSchema).default({}),
 });
 
