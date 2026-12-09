@@ -71,12 +71,24 @@ Outside Claude Code, the same switch is:
 node <plugin dir>/scripts/ksf-control.mjs on|off|status
 ```
 
-**The whole plugin**
+**All of KSF, from a terminal**
+
+`/ksf:start` also installs a `ksf` command in `~/.local/bin`:
+
+```bash
+ksf off      # dashboard off, plugin disabled everywhere
+ksf on       # plugin enabled, dashboard on
+ksf status   # plugin version and state, dashboard URL
+```
+
+Sessions that are already open keep or lose the plugin only after a restart, because that is when Claude Code loads plugins.
+
+The same with Claude Code's own commands:
 
 ```bash
 claude plugin disable ksf@kinix    # off, stays installed
 claude plugin enable ksf@kinix     # on again
-claude plugin uninstall ksf@kinix  # remove
+claude plugin uninstall ksf@kinix  # remove (run `ksf off` first so the dashboard service goes away too)
 ```
 
-You can also use `/plugin` inside Claude Code. Run `/ksf:stop` before uninstalling so the dashboard service goes away too.
+You can also use `/plugin` inside Claude Code.

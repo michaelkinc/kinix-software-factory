@@ -1,6 +1,5 @@
 {
   "agent": "ksf:chief",
-  "enabledPlugins": { "ksf@kinix": true },
   "permissions": {
     "ask": [
       "mcp__plugin_ksf_ksf__ksf_ticket_approve",

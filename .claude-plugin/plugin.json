@@ -1,6 +1,6 @@
 {
   "name": "ksf",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "Kinix Software Factory: a chief of development, a fixed agent team and a GitHub-board pipeline that turns tickets into reviewed, tested, merged code.",
   "author": { "name": "Michael Kinc" },
   "repository": "https://github.com/michaelkinc/kinix-software-factory",

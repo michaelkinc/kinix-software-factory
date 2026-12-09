@@ -204,7 +204,7 @@ if (cmd === 'on') {
   }
   console.log((await up()) ? `KSF Control is still answering on port ${PORT} — something else holds it` : 'KSF Control is OFF.');
 } else if (cmd === 'status') {
-  console.log((await up()) ? `KSF Control is ON (${m}): ${url()}` : 'KSF Control is OFF. Switch it on with /ksf:start.');
+  console.log((await up()) ? `KSF Control is ON (${m}): ${url()}` : 'KSF Control is OFF. Switch it on with /ksf:start or `ksf on`.');
 } else {
   console.error('usage: ksf-control.mjs on [--open] | off | status');
   process.exit(2);
