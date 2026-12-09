@@ -31,6 +31,11 @@ CREATE TABLE IF NOT EXISTS ledger (
 CREATE TABLE IF NOT EXISTS verdicts (
   id INTEGER PRIMARY KEY, repo TEXT NOT NULL, number INTEGER NOT NULL, kind TEXT NOT NULL,
   sha TEXT NOT NULL, passed INTEGER NOT NULL, summary TEXT, at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS projects (
+  repo TEXT PRIMARY KEY, name TEXT, root TEXT, staging_url TEXT, production_url TEXT, board_url TEXT, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS events (
+  id INTEGER PRIMARY KEY, repo TEXT NOT NULL, number INTEGER, kind TEXT NOT NULL, message TEXT NOT NULL, at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS events_repo ON events(repo, id);
 CREATE INDEX IF NOT EXISTS ledger_ticket ON ledger(repo, number);
 CREATE INDEX IF NOT EXISTS transitions_ticket ON transitions(repo, number);
 `;
@@ -131,10 +136,33 @@ export class Store {
     };
   }
 
+  upsertProject(p: { repo: string; name: string; root: string; staging_url: string | null; production_url: string | null; board_url?: string | null }): void {
+    this.db
+      .prepare(`INSERT INTO projects (repo, name, root, staging_url, production_url, board_url, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(repo) DO UPDATE SET name = excluded.name, root = excluded.root, staging_url = excluded.staging_url,
+          production_url = excluded.production_url, board_url = COALESCE(excluded.board_url, projects.board_url), updated_at = excluded.updated_at`)
+      .run(p.repo, p.name, p.root, p.staging_url, p.production_url, p.board_url ?? null, new Date().toISOString());
+  }
+
+  /** Activity feed line (workpad log, agent finished, …) — what KSF Control streams live. */
+  recordEvent(repo: string, number: number | undefined, kind: string, message: string): void {
+    this.db.prepare('INSERT INTO events (repo, number, kind, message, at) VALUES (?, ?, ?, ?, ?)').run(repo, number ?? null, kind, message, new Date().toISOString());
+  }
+
+  /** Cheap change detector for live updates: changes whenever any table KSF Control reads changes. */
+  version(): string {
+    const r = this.db.prepare(`SELECT (SELECT COALESCE(MAX(id), 0) FROM transitions) t, (SELECT COALESCE(MAX(id), 0) FROM events) e,
+      (SELECT COALESCE(MAX(at), '') FROM ledger) l, (SELECT COALESCE(MAX(id), 0) FROM loop_attempts) a, (SELECT COALESCE(MAX(updated_at), '') FROM projects) p`).get() as any;
+    return `${r.t}.${r.e}.${r.l}.${r.a}.${r.p}`;
+  }
+
   /** Everything KSF Control shows, across all projects on this machine. */
   dashboard() {
     const all = (sql: string, ...a: any[]) => this.db.prepare(sql).all(...a) as any[];
-    const repos = all('SELECT repo FROM transitions UNION SELECT repo FROM ledger ORDER BY repo').map((r) => r.repo as string);
+    const repos = all('SELECT repo FROM transitions UNION SELECT repo FROM ledger UNION SELECT repo FROM projects ORDER BY repo').map((r) => r.repo as string);
+    const projects = all('SELECT repo, name, staging_url, production_url, board_url, updated_at FROM projects');
+    const events = all(`SELECT repo, number, kind, message, at FROM (SELECT * FROM events ORDER BY id DESC LIMIT 400) ORDER BY id`);
+    const transitionsFeed = all(`SELECT repo, number, from_status, to_status, actor, reason, at FROM (SELECT * FROM transitions ORDER BY id DESC LIMIT 400) ORDER BY id`);
     const tickets = all(`
       WITH last AS (SELECT repo, number, to_status, MAX(id) id FROM transitions GROUP BY repo, number),
            first AS (SELECT repo, number, MIN(at) created FROM transitions GROUP BY repo, number),
@@ -156,7 +184,7 @@ export class Store {
                               SUM(input + output + cache_read + cache_write) tokens, COUNT(DISTINCT agent_id) agents
                        FROM ledger GROUP BY repo, role, model`);
     const daily = all(`SELECT repo, substr(at, 1, 10) day, ROUND(SUM(cost_usd), 4) cost_usd FROM ledger GROUP BY repo, day ORDER BY day`);
-    return { repos, tickets, usage, daily };
+    return { repos, projects, tickets, usage, daily, events, transitions: transitionsFeed };
   }
 
   ticketCost(repo: string, number: number): number {

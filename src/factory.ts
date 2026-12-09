@@ -83,6 +83,12 @@ export class Factory {
     this.repoKey = `${this.repo.owner}/${this.repo.repo}`;
     this.gh = opts.gh ?? new GitHub();
     this.store = opts.store ?? new Store();
+    try {
+      const env = this.environments();
+      this.store.upsertProject({ repo: this.repoKey, name: this.config.project.name, root: this.root, staging_url: env.staging, production_url: env.production });
+    } catch {
+      // the dashboard registry is best effort; never block factory work on it
+    }
   }
 
   /** Load `.ksf/ksf.yml` from a repo root. */
@@ -100,7 +106,14 @@ export class Factory {
     if (this.boardCache) return this.boardCache;
     const n = this.config.github.project_number;
     if (!n) throw new KsfError('ksf.yml has no github.project_number. Run setup first.');
-    return (this.boardCache = await getBoard(this.gh, this.repo.owner, n));
+    this.boardCache = await getBoard(this.gh, this.repo.owner, n);
+    this.rememberBoard(this.boardCache.url);
+    return this.boardCache;
+  }
+
+  private rememberBoard(url: string): void {
+    const env = this.environments();
+    this.store.upsertProject({ repo: this.repoKey, name: this.config.project.name, root: this.root, staging_url: env.staging, production_url: env.production, board_url: url });
   }
 
   // ───────────────────────────── setup ─────────────────────────────
@@ -119,6 +132,7 @@ export class Factory {
     const labelsCreated = await issues.ensureLabels(this.gh, this.repo, taxonomy(this.areas));
     const board = await ensureBoard(this.gh, this.repo, `${this.config.project.name} — KSF`, this.config.github.project_number);
     this.boardCache = board;
+    this.rememberBoard(board.url);
     if (this.config.github.project_number !== board.number) {
       // record the board in ksf.yml, keeping the user's comments and layout
       const path = join(this.root, '.ksf', 'ksf.yml');
@@ -356,6 +370,7 @@ export class Factory {
       passed: update.passed,
       log: [...prevLog, ...(update.log ?? []).map((l) => `${stamp} ${l}`)].slice(-30),
     });
+    for (const l of update.log ?? []) this.store.recordEvent(this.repoKey, n, 'step', l);
     if (existing) await issues.editComment(this.gh, this.repo, existing.id, body);
     else await issues.comment(this.gh, this.repo, n, body);
   }
@@ -614,6 +629,8 @@ export class Factory {
         costUsd: u.costUsd, priced: u.priced, startedAt: usage.startedAt, endedAt: usage.endedAt, durationMs: usage.durationMs,
       });
     }
+    const model = Object.keys(usage.byModel)[0]?.replace(/^claude-/, '') ?? '';
+    this.store.recordEvent(this.repoKey, ticket, 'agent', `${role} finished${model ? ` (${model})` : ''} · $${usage.totalCostUsd.toFixed(2)} · ${Math.round(usage.durationMs / 1000)} s`);
     return { ticket, role, costUsd: usage.totalCostUsd };
   }
 }

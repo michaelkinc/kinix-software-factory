@@ -41,6 +41,35 @@ async function setupChecks() {
   ];
 }
 
+/** Staging/production health + deployed version per project, checked server-side (no CORS, no mixed content). */
+async function envStatus() {
+  const probe = async (base: string | null) => {
+    if (!base) return null;
+    try {
+      const ctl = AbortSignal.timeout(3000);
+      const health = await fetch(`${base}/health`, { signal: ctl });
+      const version = await fetch(`${base}/version`, { signal: AbortSignal.timeout(3000) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+      return { url: base, up: health.ok, sha: typeof version?.sha === 'string' ? version.sha.slice(0, 7) : null };
+    } catch {
+      return { url: base, up: false, sha: null };
+    }
+  };
+  const projects = store.dashboard().projects;
+  return Object.fromEntries(await Promise.all(projects.map(async (p: any) => [p.repo, { staging: await probe(p.staging_url), production: await probe(p.production_url) }])));
+}
+
+const streams = new Set<ServerResponse>();
+let lastVersion = store.version();
+setInterval(() => {
+  const v = store.version();
+  if (v === lastVersion) return;
+  lastVersion = v;
+  for (const res of streams) res.write(`event: changed\ndata: ${v}\n\n`);
+}, 1000).unref();
+setInterval(() => {
+  for (const res of streams) res.write(': keep-alive\n\n');
+}, 25_000).unref();
+
 function send(res: ServerResponse, status: number, type: string, body: string) {
   res.writeHead(status, { 'content-type': type, 'cache-control': 'no-store', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer' });
   res.end(body);
@@ -52,6 +81,15 @@ const server = createServer(async (req, res) => {
   try {
     if (url.pathname === '/') return send(res, 200, 'text/html; charset=utf-8', PAGE);
     if (url.pathname === '/api/data') return send(res, 200, 'application/json', JSON.stringify(store.dashboard()));
+    if (url.pathname === '/api/env') return send(res, 200, 'application/json', JSON.stringify(await envStatus()));
+    if (url.pathname === '/api/stream') {
+      // Server-Sent Events: the page refetches as soon as the factory records anything
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
+      res.write(`event: hello\ndata: ${lastVersion}\n\n`);
+      streams.add(res);
+      req.on('close', () => streams.delete(res));
+      return;
+    }
     if (url.pathname === '/api/setup') return send(res, 200, 'application/json', JSON.stringify(await setupChecks()));
     return send(res, 404, 'text/plain', 'not found');
   } catch (e) {

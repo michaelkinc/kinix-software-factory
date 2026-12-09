@@ -70,37 +70,70 @@ td.num, th.num { text-align: right; }
 .empty { color: var(--text-secondary); padding: 20px 0; text-align: center; }
 #tip { position: fixed; pointer-events: none; background: var(--surface-1); color: var(--text-primary); border: 1px solid var(--border); border-radius: 8px; padding: 6px 9px; font-size: 12px; box-shadow: 0 4px 16px rgb(0 0 0 / 0.12); display: none; z-index: 10; }
 .tablewrap { overflow-x: auto; }
+.live { display: inline-flex; align-items: center; gap: 6px; color: var(--text-secondary); font-size: 12px; }
+.live::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--text-secondary); }
+.live.on::before { background: var(--good); box-shadow: 0 0 0 3px color-mix(in srgb, var(--good) 25%, transparent); }
+.apps { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; }
+.app { text-align: left; cursor: pointer; display: grid; gap: 10px; background: var(--surface-1); border: 1px solid var(--border); border-radius: 14px; padding: 16px; color: inherit; font: inherit; transition: border-color .15s, transform .15s; }
+.app:hover, .app:focus-visible { border-color: var(--series-1); transform: translateY(-1px); outline: none; }
+.app .top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.app .name { font-size: 16px; font-weight: 600; }
+.app .repo { color: var(--text-secondary); font-size: 12px; }
+.state { font-size: 12px; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--border); white-space: nowrap; }
+.state.running { color: var(--series-1); border-color: var(--series-1); }
+.state.blocked { color: var(--critical); border-color: var(--critical); }
+.now { display: grid; gap: 6px; min-height: 44px; }
+.now .t { font-size: 13px; }
+.now .m { font-size: 12px; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cols { display: flex; gap: 2px; height: 8px; border-radius: 4px; overflow: hidden; background: var(--grid); }
+.cols span { display: block; height: 100%; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11px; color: var(--text-secondary); }
+.legend i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+.envs { display: flex; gap: 8px; flex-wrap: wrap; }
+.env { font-size: 12px; display: inline-flex; gap: 6px; align-items: center; padding: 2px 8px; border: 1px solid var(--border); border-radius: 8px; }
+.env b { font-weight: 500; } .env code { color: var(--text-secondary); }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--text-secondary); display: inline-block; }
+.dot.up { background: var(--good); } .dot.down { background: var(--critical); }
+.foot { display: flex; justify-content: space-between; font-size: 12px; color: var(--text-secondary); border-top: 1px solid var(--border); padding-top: 8px; }
+.back { color: var(--text-secondary); text-decoration: none; font-size: 13px; }
+.back:hover { color: var(--text-primary); }
+.titlebar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.titlebar h2 { margin: 0; font-size: 20px; }
+.links a { color: var(--series-1); font-size: 13px; margin-right: 12px; text-decoration: none; }
+.feed { display: grid; max-height: 360px; overflow: auto; }
+.feed .ev { display: grid; grid-template-columns: 52px 40px 1fr; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
+.feed .ev .when { color: var(--text-secondary); font-variant-numeric: tabular-nums; font-size: 12px; }
+.feed .ev .k { color: var(--text-secondary); font-size: 12px; }
+.feed .ev.new { animation: flash 1.6s ease-out; }
+@keyframes flash { from { background: color-mix(in srgb, var(--series-1) 18%, transparent); } to { background: transparent; } }
+.running-list { display: grid; gap: 8px; margin-bottom: 12px; }
+.running-list .r { display: flex; gap: 10px; align-items: center; font-size: 14px; }
 @media (max-width: 520px) { header { padding: 12px 16px; } .hbar { grid-template-columns: 76px 1fr 60px; } .check { grid-template-columns: 22px 1fr; } .check pre { grid-column: 2; } }
 </style>
 </head>
 <body>
 <header>
   <h1>🏭 KSF Control</h1>
-  <span class="sub">Kinix Software Factory — every project on this machine</span>
+  <span class="sub">Kinix Software Factory</span>
   <span class="spacer"></span>
-  <label class="sub" for="repo">Project</label>
-  <select id="repo"><option value="">All projects</option></select>
+  <span class="live" id="live" title="Live updates (Server-Sent Events)">connecting…</span>
   <button id="theme" title="Toggle light/dark">◐</button>
 </header>
-<main>
-  <section class="tiles" id="tiles"></section>
-  <section class="row">
-    <div class="card"><h2>Cost by role</h2><p class="desc">API list price of the tokens each role used</p><div id="byRole"></div></div>
-    <div class="card"><h2>Cost by model</h2><p class="desc">Same spend, split by model</p><div id="byModel"></div></div>
-  </section>
-  <section class="card"><h2>Cost per day</h2><p class="desc">All agent work, by the day it finished</p><div id="daily"></div></section>
-  <section class="card"><h2>Tickets</h2><p class="desc">Newest first. Lead time = created → Done.</p><div class="tablewrap" id="tickets"></div></section>
-  <section class="card"><h2>Setup</h2><p class="desc">What KSF needs on this machine. Secrets go to GitHub Secrets or the Keychain — never into files agents read.</p><div id="setup"><div class="empty">checking…</div></div></section>
-</main>
+<main id="view"></main>
 <div id="tip"></div>
 <script>
 const token = new URLSearchParams(location.search).get('token');
+const q = (p) => p + (p.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(token);
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const usd = (v) => '$' + (v >= 100 ? v.toFixed(0) : v.toFixed(2));
 const mins = (ms) => ms < 60000 ? Math.round(ms / 1000) + ' s' : ms < 3600000 ? (ms / 60000).toFixed(1) + ' min' : (ms / 3600000).toFixed(1) + ' h';
+const ago = (iso) => { if (!iso) return '—'; const d = Date.now() - Date.parse(iso); return d < 60000 ? 'just now' : d < 3600000 ? Math.round(d / 60000) + ' min ago' : d < 86400000 ? Math.round(d / 3600000) + ' h ago' : Math.round(d / 86400000) + ' d ago'; };
+const hhmm = (iso) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 const shortModel = (m) => m.replace(/^claude-/, '').replace(/-(\\d+)-(\\d+)$/, ' $1.$2');
-let data = null;
+const ACTIVE = ['In Progress', 'In Review', 'In Test'];
+const COLS = [['Backlog', 'var(--grid)'], ['Todo', 'var(--text-secondary)'], ['In Progress', 'var(--series-1)'], ['In Review', 'var(--series-1)'], ['In Test', 'var(--series-1)'], ['Blocked', 'var(--critical)'], ['Done', 'var(--good)']];
+let data = null, env = {}, seen = new Set(), setupHtml = '<div class="empty">checking…</div>';
 
 try { const t = localStorage.getItem('ksf-theme'); if (t) document.documentElement.dataset.theme = t; } catch {}
 $('theme').onclick = () => {
@@ -108,85 +141,133 @@ $('theme').onclick = () => {
   document.documentElement.dataset.theme = dark ? 'light' : 'dark';
   try { localStorage.setItem('ksf-theme', document.documentElement.dataset.theme); } catch {}
 };
-
 const tip = $('tip');
 document.addEventListener('mousemove', (e) => {
   const el = e.target.closest('[data-tip]');
   if (!el) { tip.style.display = 'none'; return; }
-  tip.innerHTML = el.dataset.tip;
-  tip.style.display = 'block';
-  const x = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8);
-  tip.style.left = x + 'px'; tip.style.top = (e.clientY + 14) + 'px';
+  tip.innerHTML = el.dataset.tip; tip.style.display = 'block';
+  tip.style.left = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8) + 'px'; tip.style.top = (e.clientY + 14) + 'px';
 });
 
-function hbars(el, rows) {
-  if (!rows.length) { el.innerHTML = '<div class="empty">No agent work recorded yet.</div>'; return; }
-  const max = Math.max(...rows.map((r) => r.value), 0.0001);
-  el.innerHTML = rows.map((r) => '<div class="hbar" data-tip="' + esc('<b>' + esc(r.name) + '</b><br>' + usd(r.value) + ' · ' + mins(r.ms) + ' agent time · ' + r.agents + ' agent runs') + '">' +
-    '<span class="name">' + esc(r.name) + '</span><span class="track"><div class="bar" style="width:' + (100 * r.value / max).toFixed(1) + '%"></div></span><span class="val">' + usd(r.value) + '</span></div>').join('');
+function project(repo) {
+  const tickets = data.tickets.filter((t) => t.repo === repo);
+  const p = data.projects.find((x) => x.repo === repo) || { repo, name: repo.split('/')[1] };
+  const feed = [
+    ...data.events.filter((e) => e.repo === repo).map((e) => ({ at: e.at, n: e.number, kind: e.kind, msg: e.message })),
+    ...data.transitions.filter((t) => t.repo === repo).map((t) => ({ at: t.at, n: t.number, kind: 'move', msg: (t.from_status ? t.from_status + ' → ' : '') + t.to_status + (t.reason ? ' · ' + t.reason.split('\\n')[0].replace(/\\*\\*/g, '').slice(0, 140) : '') })),
+  ].sort((a, b) => (a.at < b.at ? 1 : -1));
+  const counts = Object.fromEntries(COLS.map(([c]) => [c, tickets.filter((t) => t.status === c).length]));
+  const active = tickets.filter((t) => ACTIVE.includes(t.status));
+  const blocked = tickets.filter((t) => t.status === 'Blocked');
+  return { p, tickets, feed, counts, active, blocked, cost: data.usage.filter((u) => u.repo === repo).reduce((s, u) => s + u.cost_usd, 0), last: feed[0]?.at };
+}
+function envPills(repo) {
+  const e = env[repo] || {};
+  return ['staging', 'production'].map((k) => {
+    const v = e[k]; if (v === null) return '';
+    const cls = v === undefined ? '' : v.up ? 'up' : 'down';
+    return '<span class="env" data-tip="' + esc(v ? esc(v.url) + (v.up ? ' — healthy' : ' — not answering') : 'checking…') + '"><span class="dot ' + cls + '"></span><b>' + k + '</b><code>' + esc(v && v.sha ? v.sha : v && !v.up ? 'down' : '…') + '</code></span>';
+  }).join('');
+}
+function colsBar(counts) {
+  const total = Object.values(counts).reduce((a, b) => a + b, 0) || 1;
+  return '<div class="cols">' + COLS.filter(([c]) => counts[c]).map(([c, color]) => '<span style="width:' + (100 * counts[c] / total) + '%;background:' + color + '" data-tip="' + esc(c + ': ' + counts[c]) + '"></span>').join('') + '</div>' +
+    '<div class="legend">' + COLS.filter(([c]) => counts[c]).map(([c, color]) => '<span><i style="background:' + color + '"></i>' + c + ' ' + counts[c] + '</span>').join('') + '</div>';
 }
 
+function home() {
+  const ps = data.repos.map(project);
+  const running = ps.reduce((s, x) => s + x.active.length, 0), blocked = ps.reduce((s, x) => s + x.blocked.length, 0);
+  $('view').innerHTML =
+    '<section class="tiles">' +
+      [['Projects', ps.length, 'on this machine'], ['Running now', running, 'tickets in progress, review or test'], ['Needs you', blocked, 'blocked tickets'], ['Agent cost', usd(ps.reduce((s, x) => s + x.cost, 0)), 'all projects, API list price']]
+        .map(([l, v, n]) => '<div class="tile"><div class="label">' + l + '</div><div class="value">' + v + '</div><div class="note">' + n + '</div></div>').join('') +
+    '</section>' +
+    '<section class="apps">' + (ps.length ? ps.map((x) => {
+      const state = x.blocked.length ? ['blocked', 'Needs you'] : x.active.length ? ['running', 'Running'] : ['', 'Idle'];
+      const now = x.active.length
+        ? x.active.slice(0, 2).map((t) => { const last = x.feed.find((f) => f.n === t.number); return '<div><div class="t">#' + t.number + ' ' + esc(t.title || '') + ' — <b>' + esc(t.status) + '</b></div><div class="m">' + esc(last ? last.msg + ' · ' + ago(last.at) : '') + '</div></div>'; }).join('')
+        : x.blocked.length ? x.blocked.slice(0, 2).map((t) => '<div class="t">#' + t.number + ' ' + esc(t.title || '') + ' — <b>Blocked</b></div>').join('')
+        : '<div class="m">Nothing running. ' + (x.counts.Todo ? x.counts.Todo + ' ticket(s) ready in Todo.' : 'Todo is empty.') + '</div>';
+      return '<button class="app" data-repo="' + esc(x.p.repo) + '"><div class="top"><div><div class="name">' + esc(x.p.name || x.p.repo) + '</div><div class="repo">' + esc(x.p.repo) + '</div></div><span class="state ' + state[0] + '">' + state[1] + '</span></div>' +
+        '<div class="now">' + now + '</div>' + colsBar(x.counts) + '<div class="envs">' + envPills(x.p.repo) + '</div>' +
+        '<div class="foot"><span>' + x.counts.Done + ' done · ' + usd(x.cost) + '</span><span>' + ago(x.last) + '</span></div></button>';
+    }).join('') : '<div class="empty">No KSF projects yet. Start one with /ksf:new.</div>') + '</section>' +
+    '<section class="card"><h2>Setup</h2><p class="desc">What KSF needs on this machine. Secrets go to GitHub Secrets or the Keychain — never into files agents read.</p><div id="setup">' + setupHtml + '</div></section>';
+  document.querySelectorAll('.app').forEach((b) => (b.onclick = () => (location.hash = '#/p/' + encodeURIComponent(b.dataset.repo))));
+}
+
+function hbars(rows) {
+  if (!rows.length) return '<div class="empty">No agent work recorded yet.</div>';
+  const max = Math.max(...rows.map((r) => r.value), 0.0001);
+  return rows.map((r) => '<div class="hbar" data-tip="' + esc('<b>' + esc(r.name) + '</b><br>' + usd(r.value) + ' · ' + mins(r.ms) + ' agent time · ' + r.agents + ' agent runs') + '"><span class="name">' + esc(r.name) + '</span><span class="track"><div class="bar" style="width:' + (100 * r.value / max).toFixed(1) + '%"></div></span><span class="val">' + usd(r.value) + '</span></div>').join('');
+}
 function group(rows, key) {
   const m = new Map();
-  for (const r of rows) {
-    const k = key(r); const g = m.get(k) || { name: k, value: 0, ms: 0, agents: 0 };
-    g.value += r.cost_usd; g.ms += r.agent_ms || 0; g.agents += r.agents || 0; m.set(k, g);
-  }
+  for (const r of rows) { const k = key(r); const g = m.get(k) || { name: k, value: 0, ms: 0, agents: 0 }; g.value += r.cost_usd; g.ms += r.agent_ms || 0; g.agents += r.agents || 0; m.set(k, g); }
   return [...m.values()].sort((a, b) => b.value - a.value);
 }
 
-function render() {
-  const repo = $('repo').value;
-  const f = (r) => !repo || r.repo === repo;
-  const tickets = data.tickets.filter(f), usage = data.usage.filter(f), daily = data.daily.filter(f);
-  const done = tickets.filter((t) => t.status === 'Done');
+function detail(repo) {
+  if (!data.repos.includes(repo)) { location.hash = ''; return; }
+  const x = project(repo), usage = data.usage.filter((u) => u.repo === repo), daily = data.daily.filter((d) => d.repo === repo);
+  const done = x.tickets.filter((t) => t.status === 'Done');
   const ftr = done.filter((t) => !t.fix_rounds && !t.blocks).length;
-  const total = usage.reduce((s, u) => s + u.cost_usd, 0);
   const lead = done.filter((t) => t.done_at).map((t) => Date.parse(t.done_at) - Date.parse(t.created));
-  const avgLead = lead.length ? lead.reduce((a, b) => a + b, 0) / lead.length : 0;
   const doneCost = done.reduce((s, t) => s + t.cost_usd, 0);
-  const tiles = [
-    ['Tickets done', String(done.length), tickets.length + ' tracked'],
-    ['First time right', done.length ? Math.round(100 * ftr / done.length) + ' %' : '—', 'Done with no fix round and no block'],
-    ['Cost per done ticket', done.length ? usd(doneCost / done.length) : '—', 'agent work only'],
-    ['Lead time', lead.length ? mins(avgLead) : '—', 'average, created → Done'],
-    ['Total agent cost', usd(total), 'API list price'],
-    ['Blocked now', String(tickets.filter((t) => t.status === 'Blocked').length), 'waiting for a human'],
-  ];
-  $('tiles').innerHTML = tiles.map(([l, v, n]) => '<div class="tile"><div class="label">' + l + '</div><div class="value">' + v + '</div><div class="note">' + n + '</div></div>').join('');
-
-  hbars($('byRole'), group(usage, (u) => u.role));
-  hbars($('byModel'), group(usage, (u) => shortModel(u.model)));
-
-  const days = new Map();
-  for (const d of daily) days.set(d.day, (days.get(d.day) || 0) + d.cost_usd);
-  const dayRows = [...days.entries()].sort();
-  if (!dayRows.length) $('daily').innerHTML = '<div class="empty">No agent work recorded yet.</div>';
-  else {
-    const max = Math.max(...dayRows.map((d) => d[1]), 0.0001);
-    $('daily').innerHTML = '<div class="vbars">' + dayRows.map(([day, v]) => '<div class="col" data-tip="' + esc('<b>' + day + '</b><br>' + usd(v)) + '"><div class="bar" style="height:' + (100 * v / max).toFixed(1) + '%"></div></div>').join('') +
-      '</div><div class="axis"><span>' + dayRows[0][0] + '</span><span>max ' + usd(max) + '/day</span><span>' + dayRows[dayRows.length - 1][0] + '</span></div>';
-  }
-
-  $('tickets').innerHTML = tickets.length ? '<table><thead><tr><th>#</th>' + (repo ? '' : '<th>Project</th>') + '<th>Title</th><th>Status</th><th class="num">Cost</th><th class="num">Agent time</th><th class="num">Fix rounds</th><th class="num">Blocks</th><th class="num">Lead time</th></tr></thead><tbody>' +
-    tickets.map((t) => '<tr><td>' + t.number + '</td>' + (repo ? '' : '<td>' + esc(t.repo.split('/')[1]) + '</td>') + '<td>' + esc(t.title || '—') + '</td><td><span class="pill ' + esc(t.status.replace(/ /g, '-')) + '">' + esc(t.status) + '</span></td>' +
-      '<td class="num">' + usd(t.cost_usd) + '</td><td class="num">' + mins(t.agent_ms) + '</td><td class="num">' + t.fix_rounds + '</td><td class="num">' + t.blocks + '</td><td class="num">' + (t.done_at ? mins(Date.parse(t.done_at) - Date.parse(t.created)) : '—') + '</td></tr>').join('') +
-    '</tbody></table>' : '<div class="empty">No tickets yet. Start with /ksf:new or /ksf:feature.</div>';
+  const e = env[repo] || {};
+  const links = [x.p.board_url && ['Board', x.p.board_url], x.p.staging_url && ['Staging', x.p.staging_url], x.p.production_url && ['Production', x.p.production_url], ['GitHub', 'https://github.com/' + repo]].filter(Boolean);
+  const dayRows = Object.entries(daily.reduce((m, d) => ((m[d.day] = (m[d.day] || 0) + d.cost_usd), m), {})).sort();
+  const dmax = Math.max(...dayRows.map((d) => d[1]), 0.0001);
+  $('view').innerHTML =
+    '<a class="back" href="#">← All projects</a>' +
+    '<div class="titlebar"><h2>' + esc(x.p.name || repo) + '</h2><span class="state ' + (x.blocked.length ? 'blocked' : x.active.length ? 'running' : '') + '">' + (x.blocked.length ? 'Needs you' : x.active.length ? 'Running' : 'Idle') + '</span><div class="envs">' + envPills(repo) + '</div></div>' +
+    '<div class="links">' + links.map(([l, u]) => '<a href="' + esc(u) + '" target="_blank" rel="noopener">' + l + ' ↗</a>').join('') + '</div>' +
+    '<section class="row">' +
+      '<div class="card"><h2>Now</h2><p class="desc">Tickets the pipeline is working on, and who needs you</p><div class="running-list">' +
+        (x.active.length || x.blocked.length ? [...x.active, ...x.blocked].map((t) => '<div class="r"><span class="pill ' + esc(t.status.replace(/ /g, '-')) + '">' + esc(t.status) + '</span><span>#' + t.number + ' ' + esc(t.title || '') + '</span></div>').join('') : '<div class="empty">Nothing running right now.</div>') +
+        '</div>' + colsBar(x.counts) + '</div>' +
+      '<div class="card"><h2>Live activity</h2><p class="desc">Pipeline steps, board moves and finished agents — updates as they happen</p><div class="feed">' +
+        (x.feed.length ? x.feed.slice(0, 60).map((f) => { const key = f.at + f.msg; const fresh = seen.size && !seen.has(key); seen.add(key); return '<div class="ev' + (fresh ? ' new' : '') + '"><span class="when" data-tip="' + esc(new Date(f.at).toLocaleString()) + '">' + hhmm(f.at) + '</span><span class="k">#' + (f.n ?? '–') + '</span><span>' + esc(f.msg) + '</span></div>'; }).join('') : '<div class="empty">No activity yet.</div>') +
+      '</div></div>' +
+    '</section>' +
+    '<section class="tiles">' + [
+      ['Tickets done', String(done.length), x.tickets.length + ' tracked'],
+      ['First time right', done.length ? Math.round(100 * ftr / done.length) + ' %' : '—', 'Done with no fix round and no block'],
+      ['Cost per done ticket', done.length ? usd(doneCost / done.length) : '—', 'agent work only'],
+      ['Lead time', lead.length ? mins(lead.reduce((a, b) => a + b, 0) / lead.length) : '—', 'average, created → Done'],
+      ['Total agent cost', usd(x.cost), 'API list price'],
+    ].map(([l, v, n]) => '<div class="tile"><div class="label">' + l + '</div><div class="value">' + v + '</div><div class="note">' + n + '</div></div>').join('') + '</section>' +
+    '<section class="row"><div class="card"><h2>Cost by role</h2><p class="desc">API list price of the tokens each role used</p>' + hbars(group(usage, (u) => u.role)) + '</div>' +
+      '<div class="card"><h2>Cost by model</h2><p class="desc">Same spend, split by model</p>' + hbars(group(usage, (u) => shortModel(u.model))) + '</div></section>' +
+    '<section class="card"><h2>Cost per day</h2><p class="desc">Agent work by the day it finished</p>' + (dayRows.length ? '<div class="vbars">' + dayRows.map(([d, v]) => '<div class="col" data-tip="' + esc('<b>' + d + '</b><br>' + usd(v)) + '"><div class="bar" style="height:' + (100 * v / dmax).toFixed(1) + '%"></div></div>').join('') + '</div><div class="axis"><span>' + dayRows[0][0] + '</span><span>max ' + usd(dmax) + '/day</span><span>' + dayRows[dayRows.length - 1][0] + '</span></div>' : '<div class="empty">No agent work recorded yet.</div>') + '</section>' +
+    '<section class="card"><h2>Tickets</h2><p class="desc">Newest first. Lead time = created → Done.</p><div class="tablewrap">' + (x.tickets.length ? '<table><thead><tr><th>#</th><th>Title</th><th>Status</th><th class="num">Cost</th><th class="num">Agent time</th><th class="num">Fix rounds</th><th class="num">Blocks</th><th class="num">Lead time</th></tr></thead><tbody>' +
+      x.tickets.map((t) => '<tr><td>' + t.number + '</td><td>' + esc(t.title || '—') + '</td><td><span class="pill ' + esc(t.status.replace(/ /g, '-')) + '">' + esc(t.status) + '</span></td><td class="num">' + usd(t.cost_usd) + '</td><td class="num">' + mins(t.agent_ms) + '</td><td class="num">' + t.fix_rounds + '</td><td class="num">' + t.blocks + '</td><td class="num">' + (t.done_at ? mins(Date.parse(t.done_at) - Date.parse(t.created)) : '—') + '</td></tr>').join('') + '</tbody></table>' : '<div class="empty">No tickets yet.</div>') + '</div></section>';
 }
 
-async function load() {
-  data = await (await fetch('/api/data?token=' + encodeURIComponent(token))).json();
-  const sel = $('repo'), cur = sel.value;
-  sel.innerHTML = '<option value="">All projects</option>' + data.repos.map((r) => '<option' + (r === cur ? ' selected' : '') + '>' + esc(r) + '</option>').join('');
-  render();
+function render() {
+  if (!data) return;
+  const m = /^#\\/p\\/(.+)$/.exec(location.hash);
+  if (m) detail(decodeURIComponent(m[1])); else home();
 }
+async function load() { data = await (await fetch(q('/api/data'))).json(); render(); }
+async function loadEnv() { env = await (await fetch(q('/api/env'))).json(); render(); }
 async function setup() {
-  const checks = await (await fetch('/api/setup?token=' + encodeURIComponent(token))).json();
-  $('setup').innerHTML = checks.map((c) => '<div class="check"><span class="' + (c.ok ? 'ok' : 'bad') + '">' + (c.ok ? '✔' : '✖') + '</span><b>' + esc(c.name) + '</b><pre>' + esc(c.ok ? (c.hint || c.detail) : c.fix + '\\n' + c.detail) + '</pre></div>').join('');
+  const checks = await (await fetch(q('/api/setup'))).json();
+  setupHtml = checks.map((c) => '<div class="check"><span class="' + (c.ok ? 'ok' : 'bad') + '">' + (c.ok ? '✔' : '✖') + '</span><b>' + esc(c.name) + '</b><pre>' + esc(c.ok ? (c.hint || c.detail) : c.fix + '\\n' + c.detail) + '</pre></div>').join('');
+  if ($('setup')) $('setup').innerHTML = setupHtml;
 }
-$('repo').onchange = render;
-load(); setup();
-setInterval(load, 15000);
+function stream() {
+  const es = new EventSource(q('/api/stream'));
+  es.addEventListener('hello', () => { $('live').classList.add('on'); $('live').textContent = 'live'; });
+  es.addEventListener('changed', () => load());
+  es.onerror = () => { $('live').classList.remove('on'); $('live').textContent = 'reconnecting…'; };
+}
+addEventListener('hashchange', () => { scrollTo(0, 0); render(); });
+load().then(() => { loadEnv(); setup(); });
+if (new URLSearchParams(location.search).has('static')) $('live').textContent = 'snapshot'; else stream(); // ?static=1 for screenshots
+setInterval(loadEnv, 30000);
+setInterval(render, 60000); // keep "x min ago" fresh
 </script>
 </body>
 </html>`;
