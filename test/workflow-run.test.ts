@@ -18,6 +18,7 @@ interface Scenario {
   loopBlockAfter?: number; // ksf_loop_failed returns blocked from this round on
   gate?: any;
   next?: number[];
+  maxParallel?: number;
   failTool?: string;
 }
 
@@ -48,7 +49,10 @@ async function runWorkflow(args: any, s: Scenario = {}) {
     ksf_ticket_create: () => ({ number: 99, url: 'u' }),
     ksf_merge_gate: () => s.gate ?? { merged: true, reason: 'merged (risk low)', sha: 'def' },
     ksf_preview: () => ({}),
-    ksf_next: () => (next.length ? { ticket: next.shift(), reason: 'ok' } : { reason: 'no Todo tickets' }),
+    ksf_next: (i) =>
+      (i.running?.length ?? 0) >= (s.maxParallel ?? 2)
+        ? { reason: 'concurrency limit reached' }
+        : next.length ? { ticket: next.shift(), reason: 'ok' } : { reason: 'no Todo tickets' },
   };
 
   const agent = async (prompt: string, opts: any) => {
@@ -148,13 +152,25 @@ describe('run workflow', () => {
     expect(r.logs.some((l) => /nothing to run/.test(l))).toBe(true);
   });
 
+  it('--all keeps up to max_parallel tickets in flight and refills a slot when one finishes', async () => {
+    const r = await runWorkflow({ all: true }, { next: [4, 6, 8], maxParallel: 2 });
+    expect(r.out.results.map((x: any) => x.number).sort()).toEqual([4, 6, 8]);
+    expect(r.logs.some((l) => /running 2 tickets in parallel: #4, #6/.test(l))).toBe(true);
+    // #6 was claimed before #4 finished, and nobody ever got the same ticket twice
+    const claims = r.calls.filter((c) => c.tool === 'ksf_claim').map((c) => c.input.number);
+    expect(claims).toEqual([4, 6, 8]);
+    expect(r.calls.findIndex((c) => c.tool === 'ksf_claim' && c.input.number === 6) < r.calls.findIndex((c) => c.tool === 'ksf_merge_gate')).toBe(true);
+    // the scheduler tells ksf_next what it is already running
+    expect(r.calls.some((c) => c.tool === 'ksf_next' && JSON.stringify(c.input.running) === '[4]')).toBe(true);
+  });
+
   it('unknown areas from the architect fall back to the first configured area', async () => {
     const r = await runWorkflow({ ticket: 5 }, { plan: { verdict: 'ok', areas: ['nope'], plan: 'p' } });
     expect(r.agents).toContain('backend #5');
   });
 
   it('a tool error blocks the ticket and stops --all', async () => {
-    const r = await runWorkflow({ all: true }, { next: [4, 6], failTool: 'ksf_pr_open' });
+    const r = await runWorkflow({ all: true }, { next: [4, 6], failTool: 'ksf_pr_open', maxParallel: 1 });
     expect(r.out.results).toEqual([{ number: 4, outcome: 'error', reason: 'ksf_pr_open: tool error from ksf_pr_open' }]);
     expect(r.tools.at(-1)).toBe('ksf_ticket_block');
   });

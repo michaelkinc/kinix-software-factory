@@ -4,7 +4,7 @@
  * Every tool is a thin wrapper over Factory; rules live in code, not in prompts.
  */
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
@@ -14,7 +14,7 @@ import { currentBranch, findRepoRoot } from './root.ts';
 import { releaseExecute, releasePlan, rollback } from '../release.ts';
 import { bootstrap, commitDesign, deployOptions } from '../bootstrap.ts';
 
-const server = new McpServer({ name: 'ksf', version: '0.2.0' });
+const server = new McpServer({ name: 'ksf', version: '0.4.0' });
 
 let cached: { root: string; factory: Factory } | undefined;
 function factory(): Factory {
@@ -57,7 +57,19 @@ tool('ksf_stats', 'Repository-wide usage per role and model (tokens, cost, agent
   return { repo: f.repoKey, byRole: f.store.usageByRole(f.repoKey) };
 });
 
-tool('ksf_next', 'Which Todo ticket runs next (deterministic: release-blocker > P0 > P1 > P2, oldest first, dependencies must be Done).', { max_parallel: z.number().int().min(1).max(8).default(1) }, ({ max_parallel }) => factory().next(max_parallel));
+tool(
+  'ksf_next',
+  'Which Todo ticket runs next (deterministic: release-blocker > P0 > P1 > P2, oldest first, dependencies must be Done), respecting pipeline.max_parallel tickets in flight.',
+  {
+    max_parallel: z.number().int().min(1).max(8).optional().describe('Override pipeline.max_parallel from ksf.yml'),
+    running: z.array(n).default([]).describe('Tickets this run already claimed (counted as in flight, never picked again)'),
+  },
+  async ({ max_parallel, running }) => {
+    const f = factory();
+    const limit = max_parallel ?? f.config.pipeline.max_parallel;
+    return { ...(await f.next(limit, 3, running)), max_parallel: limit };
+  },
+);
 
 // ── tickets ────────────────────────────────────────────────────────────────
 tool(
@@ -212,6 +224,21 @@ tool(
     if (!root || !existsSync(join(root, '.ksf', 'ksf.yml'))) return { skipped: 'not a KSF project' };
     const f = cached?.root === root ? cached.factory : Factory.load(root);
     return f.recordAgentUsage({ agentId: a.agent_id, agentType: a.agent_type, transcriptPath: a.agent_transcript_path, cwd: a.cwd, branch: a.cwd ? currentBranch(a.cwd) : undefined });
+  },
+);
+
+tool(
+  'ksf_agent_started',
+  'Hook-only: a subagent started — KSF Control shows it as working until it finishes. No-op outside KSF projects.',
+  { agent_id: z.string(), agent_type: z.string().default(''), session_id: z.string().optional(), transcript_path: z.string().optional(), cwd: z.string().optional() },
+  (a) => {
+    if (/^ksf:ops$/.test(a.agent_type)) return { skipped: 'ops agents are plumbing' };
+    const root = findRepoRoot(a.cwd);
+    if (!root || !existsSync(join(root, '.ksf', 'ksf.yml'))) return { skipped: 'not a KSF project' };
+    const f = cached?.root === root ? cached.factory : Factory.load(root);
+    // where Claude Code will write this subagent's transcript: <session dir>/subagents/**/agent-<id>.jsonl
+    const hint = a.transcript_path && a.session_id ? join(dirname(a.transcript_path), a.session_id, 'subagents') : undefined;
+    return f.recordAgentStart({ agentId: a.agent_id, agentType: a.agent_type, cwd: a.cwd, branch: a.cwd ? currentBranch(a.cwd) : undefined, hint });
   },
 );
 

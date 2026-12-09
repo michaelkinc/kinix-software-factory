@@ -108,6 +108,15 @@ td.num, th.num { text-align: right; }
 @keyframes flash { from { background: color-mix(in srgb, var(--series-1) 18%, transparent); } to { background: transparent; } }
 .running-list { display: grid; gap: 8px; margin-bottom: 12px; }
 .running-list .r { display: flex; gap: 10px; align-items: center; font-size: 14px; }
+.running-list .r { flex-wrap: wrap; }
+.agents { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.agent { display: inline-flex; align-items: center; gap: 6px; padding: 1px 8px; border-radius: 999px; font-size: 12px; color: var(--series-1); border: 1px solid var(--series-1); white-space: nowrap; }
+.agent i { width: 7px; height: 7px; border-radius: 50%; background: var(--series-1); animation: pulse 1.6s ease-in-out infinite; }
+.agent small { color: var(--text-secondary); font-size: 11px; }
+.now .agents { margin-top: 3px; }
+.par { font-size: 12px; color: var(--series-1); }
+@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .agent i { animation: none; } }
 @media (max-width: 520px) { header { padding: 12px 16px; } .hbar { grid-template-columns: 76px 1fr 60px; } .check { grid-template-columns: 22px 1fr; } .check pre { grid-column: 2; } }
 </style>
 </head>
@@ -161,14 +170,30 @@ function project(repo) {
   const tickets = data.tickets.filter((t) => t.repo === repo);
   const p = data.projects.find((x) => x.repo === repo) || { repo, name: repo.split('/')[1] };
   const feed = [
-    ...data.events.filter((e) => e.repo === repo).map((e) => ({ at: e.at, n: e.number, kind: e.kind, msg: e.message })),
+    ...data.events.filter((e) => e.repo === repo && !/^ops finished/.test(e.message)).map((e) => ({ at: e.at, n: e.number, kind: e.kind, msg: e.message })),
     ...data.transitions.filter((t) => t.repo === repo).map((t) => ({ at: t.at, n: t.number, kind: 'move', msg: (t.from_status ? t.from_status + ' → ' : '') + t.to_status + (t.reason ? ' · ' + t.reason.split('\\n')[0].replace(/\\*\\*/g, '').slice(0, 140) : '') })),
   ].sort((a, b) => (a.at < b.at ? 1 : -1));
   const counts = Object.fromEntries(COLS.map(([c]) => [c, tickets.filter((t) => t.status === c).length]));
   const active = tickets.filter((t) => ACTIVE.includes(t.status));
   const blocked = tickets.filter((t) => t.status === 'Blocked');
-  return { p, tickets, feed, counts, active, blocked, cost: data.usage.filter((u) => u.repo === repo).reduce((s, u) => s + u.cost_usd, 0), last: feed[0]?.at };
+  const agents = (data.agents || []).filter((a) => a.repo === repo);
+  // a ticket an agent works on that the dashboard has no transition for yet still counts as active
+  for (const n of new Set(agents.map((a) => a.number).filter((n) => n != null)))
+    if (!active.some((t) => t.number === n)) active.push({ number: n, title: '', status: 'In Progress' });
+  active.sort((a, b) => agents.filter((g) => g.number === b.number).length - agents.filter((g) => g.number === a.number).length);
+  return { p, tickets, feed, counts, active, blocked, agents, cost: data.usage.filter((u) => u.repo === repo).reduce((s, u) => s + u.cost_usd, 0), last: feed[0]?.at };
 }
+const since = (iso) => { const m = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000)); return m < 1 ? '<1 min' : m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + (m % 60) + ' min'; };
+function agentChips(list) {
+  if (!list.length) return '';
+  const by = new Map();
+  for (const a of list) { const g = by.get(a.role) || []; g.push(a); by.set(a.role, g); }
+  return '<span class="agents">' + [...by.entries()].map(([role, g]) => {
+    const oldest = g.reduce((o, a) => (a.started_at < o ? a.started_at : o), g[0].started_at);
+    return '<span class="agent" data-tip="' + esc('<b>' + esc(role) + '</b>' + (g.length > 1 ? ' ×' + g.length : '') + ' working since ' + new Date(oldest).toLocaleTimeString()) + '"><i></i>' + esc(role) + (g.length > 1 ? ' ×' + g.length : '') + ' <small>' + since(oldest) + '</small></span>';
+  }).join('') + '</span>';
+}
+const designAgents = (x) => x.agents.filter((a) => a.number == null);
 function envPills(repo) {
   const e = env[repo] || {};
   return ['staging', 'production'].map((k) => {
@@ -186,15 +211,20 @@ function colsBar(counts) {
 function home() {
   const ps = data.repos.map(project);
   const running = ps.reduce((s, x) => s + x.active.length, 0), blocked = ps.reduce((s, x) => s + x.blocked.length, 0);
+  const working = ps.reduce((s, x) => s + x.agents.length, 0);
   $('view').innerHTML =
     '<section class="tiles">' +
-      [['Projects', ps.length, 'on this machine'], ['Running now', running, 'tickets in progress, review or test'], ['Needs you', blocked, 'blocked tickets'], ['Agent cost', usd(ps.reduce((s, x) => s + x.cost, 0)), 'all projects, API list price']]
+      [['Projects', ps.length, 'on this machine'], ['Running now', running, 'tickets in progress, review or test'], ['Agents working', working, 'subagents running at this moment'], ['Needs you', blocked, 'blocked tickets'], ['Agent cost', usd(ps.reduce((s, x) => s + x.cost, 0)), 'all projects, API list price']]
         .map(([l, v, n]) => '<div class="tile"><div class="label">' + l + '</div><div class="value">' + v + '</div><div class="note">' + n + '</div></div>').join('') +
     '</section>' +
     '<section class="apps">' + (ps.length ? ps.map((x) => {
-      const state = x.blocked.length ? ['blocked', 'Needs you'] : x.active.length ? ['running', 'Running'] : ['', 'Idle'];
-      const now = x.active.length
-        ? x.active.slice(0, 2).map((t) => { const last = x.feed.find((f) => f.n === t.number); return '<div><div class="t">#' + t.number + ' ' + esc(t.title || '') + ' — <b>' + esc(t.status) + '</b></div><div class="m">' + esc(last ? last.msg + ' · ' + ago(last.at) : '') + '</div></div>'; }).join('')
+      const busy = x.active.length || x.agents.length;
+      const state = x.blocked.length ? ['blocked', 'Needs you'] : busy ? ['running', 'Running'] : ['', 'Idle'];
+      const design = designAgents(x);
+      const par = x.active.length > 1 ? '<div class="par">' + x.active.length + ' tickets in parallel · ' + x.agents.length + ' agents working</div>' : '';
+      const now = busy
+        ? par + x.active.slice(0, 3).map((t) => { const last = x.feed.find((f) => f.n === t.number); return '<div><div class="t">#' + t.number + ' ' + esc(t.title || '') + ' — <b>' + esc(t.status) + '</b></div>' + agentChips(x.agents.filter((a) => a.number === t.number)) + '<div class="m">' + esc(last ? last.msg + ' · ' + ago(last.at) : '') + '</div></div>'; }).join('') +
+          (design.length ? '<div><div class="t">Design &amp; planning</div>' + agentChips(design) + '</div>' : '')
         : x.blocked.length ? x.blocked.slice(0, 2).map((t) => '<div class="t">#' + t.number + ' ' + esc(t.title || '') + ' — <b>Blocked</b></div>').join('')
         : '<div class="m">Nothing running. ' + (x.counts.Todo ? x.counts.Todo + ' ticket(s) ready in Todo.' : 'Todo is empty.') + '</div>';
       return '<button class="app" data-repo="' + esc(x.p.repo) + '"><div class="top"><div><div class="name">' + esc(x.p.name || x.p.repo) + '</div><div class="repo">' + esc(x.p.repo) + '</div></div><span class="state ' + state[0] + '">' + state[1] + '</span></div>' +
@@ -229,11 +259,14 @@ function detail(repo) {
   const dmax = Math.max(...dayRows.map((d) => d[1]), 0.0001);
   $('view').innerHTML =
     '<a class="back" href="#">← All projects</a>' +
-    '<div class="titlebar"><h2>' + esc(x.p.name || repo) + '</h2><span class="state ' + (x.blocked.length ? 'blocked' : x.active.length ? 'running' : '') + '">' + (x.blocked.length ? 'Needs you' : x.active.length ? 'Running' : 'Idle') + '</span><div class="envs">' + envPills(repo) + '</div></div>' +
+    '<div class="titlebar"><h2>' + esc(x.p.name || repo) + '</h2><span class="state ' + (x.blocked.length ? 'blocked' : x.active.length || x.agents.length ? 'running' : '') + '">' + (x.blocked.length ? 'Needs you' : x.active.length || x.agents.length ? 'Running' : 'Idle') + '</span><div class="envs">' + envPills(repo) + '</div></div>' +
     '<div class="links">' + links.map(([l, u]) => '<a href="' + esc(u) + '" target="_blank" rel="noopener">' + l + ' ↗</a>').join('') + '</div>' +
     '<section class="row">' +
-      '<div class="card"><h2>Now</h2><p class="desc">Tickets the pipeline is working on, and who needs you</p><div class="running-list">' +
-        (x.active.length || x.blocked.length ? [...x.active, ...x.blocked].map((t) => '<div class="r"><span class="pill ' + esc(t.status.replace(/ /g, '-')) + '">' + esc(t.status) + '</span><span>#' + t.number + ' ' + esc(t.title || '') + '</span></div>').join('') : '<div class="empty">Nothing running right now.</div>') +
+      '<div class="card"><h2>Now</h2><p class="desc">' + (x.active.length > 1 ? x.active.length + ' tickets in parallel, ' : 'Tickets in flight, ') + x.agents.length + ' agent' + (x.agents.length === 1 ? '' : 's') + ' working right now, and who needs you</p><div class="running-list">' +
+        (x.active.length || x.blocked.length || x.agents.length
+          ? [...x.active, ...x.blocked].map((t) => '<div class="r"><span class="pill ' + esc(t.status.replace(/ /g, '-')) + '">' + esc(t.status) + '</span><span>#' + t.number + ' ' + esc(t.title || '') + '</span>' + agentChips(x.agents.filter((a) => a.number === t.number)) + '</div>').join('') +
+            (designAgents(x).length ? '<div class="r"><span class="pill">Design</span><span>project-level work</span>' + agentChips(designAgents(x)) + '</div>' : '')
+          : '<div class="empty">Nothing running right now.</div>') +
         '</div>' + colsBar(x.counts) + '</div>' +
       '<div class="card"><h2>Live activity</h2><p class="desc">Pipeline steps, board moves and finished agents — updates as they happen</p><div class="feed">' +
         (x.feed.length ? x.feed.slice(0, 60).map((f) => { const key = f.at + f.msg; const fresh = seen.size && !seen.has(key); seen.add(key); return '<div class="ev' + (fresh ? ' new' : '') + '"><span class="when" data-tip="' + esc(new Date(f.at).toLocaleString()) + '">' + hhmm(f.at) + '</span><span class="k">#' + (f.n ?? '–') + '</span><span>' + esc(f.msg) + '</span></div>'; }).join('') : '<div class="empty">No activity yet.</div>') +

@@ -1,5 +1,5 @@
 {
-  "description": "KSF guards (fail closed) and the zero-token cost ledger (subagents on SubagentStop, the chief's own conversation on Stop). All are no-ops outside KSF projects.",
+  "description": "KSF guards (fail closed), live agent tracking for KSF Control (SubagentStart) and the zero-token cost ledger (subagents on SubagentStop, the chief's own conversation on Stop). All are no-ops outside KSF projects.",
   "hooks": {
     "PreToolUse": [
       {
@@ -10,6 +10,26 @@
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/guard.mjs\"",
             "timeout": 10,
             "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "matcher": "^ksf:",
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "plugin:ksf:ksf",
+            "tool": "ksf_agent_started",
+            "input": {
+              "agent_id": "${agent_id}",
+              "agent_type": "${agent_type}",
+              "session_id": "${session_id}",
+              "transcript_path": "${transcript_path}",
+              "cwd": "${cwd}"
+            },
+            "onFailure": "continue"
           }
         ]
       }

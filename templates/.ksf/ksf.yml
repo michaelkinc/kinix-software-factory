@@ -46,6 +46,9 @@ escalation:
 budget:
   usd_per_ticket: 25
 
+pipeline:
+  max_parallel: 2   # tickets /ksf:run --all works on at once (own worktree, branch and preview port each)
+
 policy:
   automerge: low          # none | low | low+medium
   max_diff_lines_low: 300

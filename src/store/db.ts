@@ -35,6 +35,8 @@ CREATE TABLE IF NOT EXISTS projects (
   repo TEXT PRIMARY KEY, name TEXT, root TEXT, staging_url TEXT, production_url TEXT, board_url TEXT, updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS events (
   id INTEGER PRIMARY KEY, repo TEXT NOT NULL, number INTEGER, kind TEXT NOT NULL, message TEXT NOT NULL, at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS agents (
+  agent_id TEXT PRIMARY KEY, repo TEXT NOT NULL, number INTEGER, role TEXT NOT NULL, started_at TEXT NOT NULL, ended_at TEXT, hint TEXT);
 CREATE INDEX IF NOT EXISTS events_repo ON events(repo, id);
 CREATE INDEX IF NOT EXISTS ledger_ticket ON ledger(repo, number);
 CREATE INDEX IF NOT EXISTS transitions_ticket ON transitions(repo, number);
@@ -52,6 +54,28 @@ export class Store {
     if (!cols.includes('archived')) this.db.exec('ALTER TABLE loop_attempts ADD COLUMN archived INTEGER NOT NULL DEFAULT 0');
     const tcols = (this.db.prepare('PRAGMA table_info(tickets)').all() as { name: string }[]).map((c) => c.name);
     if (!tcols.includes('title')) this.db.exec('ALTER TABLE tickets ADD COLUMN title TEXT');
+  }
+
+  /** A subagent started (SubagentStart hook). The ticket is often unknown yet — see setAgentTicket. */
+  agentStarted(a: { agentId: string; repo: string; role: string; number?: number; hint?: string }): void {
+    this.db
+      .prepare('INSERT INTO agents (agent_id, repo, number, role, started_at, hint) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(agent_id) DO NOTHING')
+      .run(a.agentId, a.repo, a.number ?? null, a.role, new Date().toISOString(), a.hint ?? null);
+  }
+
+  agentFinished(agentId: string, number?: number): void {
+    this.db.prepare('UPDATE agents SET ended_at = ?, number = COALESCE(number, ?) WHERE agent_id = ? AND ended_at IS NULL').run(new Date().toISOString(), number ?? null, agentId);
+  }
+
+  setAgentTicket(agentId: string, number: number): void {
+    this.db.prepare('UPDATE agents SET number = ? WHERE agent_id = ? AND number IS NULL').run(number, agentId);
+  }
+
+  /** Agents working right now (started, not finished, and not older than maxAgeMs — a crashed agent never reports back). */
+  runningAgents(maxAgeMs = 3 * 3600_000): { agent_id: string; repo: string; number: number | null; role: string; started_at: string; hint: string | null }[] {
+    return this.db
+      .prepare('SELECT agent_id, repo, number, role, started_at, hint FROM agents WHERE ended_at IS NULL AND started_at > ? ORDER BY started_at')
+      .all(new Date(Date.now() - maxAgeMs).toISOString()) as any;
   }
 
   ticket(repo: string, number: number): Record<string, any> | undefined {
@@ -157,8 +181,9 @@ export class Store {
   /** Cheap change detector for live updates: changes whenever any table KSF Control reads changes. */
   version(): string {
     const r = this.db.prepare(`SELECT (SELECT COALESCE(MAX(id), 0) FROM transitions) t, (SELECT COALESCE(MAX(id), 0) FROM events) e,
-      (SELECT COALESCE(MAX(at), '') FROM ledger) l, (SELECT COALESCE(MAX(id), 0) FROM loop_attempts) a, (SELECT COALESCE(MAX(updated_at), '') FROM projects) p`).get() as any;
-    return `${r.t}.${r.e}.${r.l}.${r.a}.${r.p}`;
+      (SELECT COALESCE(MAX(at), '') FROM ledger) l, (SELECT COALESCE(MAX(id), 0) FROM loop_attempts) a, (SELECT COALESCE(MAX(updated_at), '') FROM projects) p,
+      (SELECT COUNT(*) || ':' || COALESCE(MAX(started_at), '') || ':' || COALESCE(MAX(ended_at), '') || ':' || COUNT(number) FROM agents) g`).get() as any;
+    return `${r.t}.${r.e}.${r.l}.${r.a}.${r.p}.${r.g}`;
   }
 
   /** Everything KSF Control shows, across all projects on this machine. */
@@ -189,7 +214,8 @@ export class Store {
                               SUM(input + output + cache_read + cache_write) tokens, COUNT(DISTINCT agent_id) agents
                        FROM ledger GROUP BY repo, role, model`);
     const daily = all(`SELECT repo, substr(at, 1, 10) day, ROUND(SUM(cost_usd), 4) cost_usd FROM ledger GROUP BY repo, day ORDER BY day`);
-    return { repos, projects, tickets, usage, daily, events, transitions: transitionsFeed };
+    const agents = this.runningAgents().map(({ hint: _hint, ...a }) => a);
+    return { repos, projects, tickets, usage, daily, events, transitions: transitionsFeed, agents };
   }
 
   ticketCost(repo: string, number: number): number {

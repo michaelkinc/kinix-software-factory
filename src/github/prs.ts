@@ -13,6 +13,9 @@ export interface PullRequest {
   baseRef: string;
   title: string;
   body: string;
+  /** null while GitHub is still computing it */
+  mergeable: boolean | null;
+  mergeableState?: string;
 }
 
 const toPr = (p: any): PullRequest => ({
@@ -25,6 +28,8 @@ const toPr = (p: any): PullRequest => ({
   baseRef: p.base.ref,
   title: p.title,
   body: p.body ?? '',
+  mergeable: p.mergeable ?? null,
+  mergeableState: p.mergeable_state,
 });
 
 export async function openPr(gh: GitHub, r: RepoRef, input: { head: string; base: string; title: string; body: string }): Promise<PullRequest> {

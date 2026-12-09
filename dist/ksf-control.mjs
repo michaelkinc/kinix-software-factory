@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { createRequire as __ksfCreateRequire } from 'node:module'; const require = __ksfCreateRequire(import.meta.url);
-import{execFile as O}from"node:child_process";import{randomBytes as S,timingSafeEqual as L}from"node:crypto";import{createServer as _}from"node:http";import{promisify as w}from"node:util";import{mkdirSync as T}from"node:fs";import{homedir as y}from"node:os";import{join as m}from"node:path";import{DatabaseSync as N}from"node:sqlite";function k(){return process.env.KSF_HOME??m(y(),".ksf")}var R=`
+import{execFile as A}from"node:child_process";import{randomBytes as C,timingSafeEqual as D}from"node:crypto";import{existsSync as f,readdirSync as U,readFileSync as M}from"node:fs";import{createServer as F}from"node:http";import{join as x}from"node:path";import{promisify as X}from"node:util";import{mkdirSync as R}from"node:fs";import{homedir as L}from"node:os";import{join as m}from"node:path";import{DatabaseSync as _}from"node:sqlite";function w(){return process.env.KSF_HOME??m(L(),".ksf")}var I=`
 CREATE TABLE IF NOT EXISTS tickets (
   repo TEXT NOT NULL, number INTEGER NOT NULL,
   ac_hash TEXT, approved_at TEXT, claimed_at TEXT, worktree TEXT, branch TEXT, pr INTEGER, size TEXT,
@@ -23,20 +23,23 @@ CREATE TABLE IF NOT EXISTS projects (
   repo TEXT PRIMARY KEY, name TEXT, root TEXT, staging_url TEXT, production_url TEXT, board_url TEXT, updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS events (
   id INTEGER PRIMARY KEY, repo TEXT NOT NULL, number INTEGER, kind TEXT NOT NULL, message TEXT NOT NULL, at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS agents (
+  agent_id TEXT PRIMARY KEY, repo TEXT NOT NULL, number INTEGER, role TEXT NOT NULL, started_at TEXT NOT NULL, ended_at TEXT, hint TEXT);
 CREATE INDEX IF NOT EXISTS events_repo ON events(repo, id);
 CREATE INDEX IF NOT EXISTS ledger_ticket ON ledger(repo, number);
 CREATE INDEX IF NOT EXISTS transitions_ticket ON transitions(repo, number);
-`,d=class{db;constructor(e=m(k(),"ksf.db")){e!==":memory:"&&T(m(e,".."),{recursive:!0}),this.db=new N(e),this.db.exec("PRAGMA journal_mode = WAL;"),this.db.exec(R),this.db.prepare("PRAGMA table_info(loop_attempts)").all().map(s=>s.name).includes("archived")||this.db.exec("ALTER TABLE loop_attempts ADD COLUMN archived INTEGER NOT NULL DEFAULT 0"),this.db.prepare("PRAGMA table_info(tickets)").all().map(s=>s.name).includes("title")||this.db.exec("ALTER TABLE tickets ADD COLUMN title TEXT")}ticket(e,t){return this.db.prepare("SELECT * FROM tickets WHERE repo = ? AND number = ?").get(e,t)}upsertTicket(e,t,r){let s=Object.keys(r),o=`INSERT INTO tickets (repo, number${s.map(a=>`, ${a}`).join("")}) VALUES (?, ?${s.map(()=>", ?").join("")})
-      ON CONFLICT(repo, number) DO UPDATE SET ${s.map(a=>`${a} = excluded.${a}`).join(", ")||"repo = repo"}`;this.db.prepare(o).run(e,t,...s.map(a=>r[a]??null))}recordTransition(e,t,r,s,o,a,p=new Date().toISOString()){this.db.prepare("INSERT INTO transitions (repo, number, from_status, to_status, actor, reason, at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(e,t,r??null,s,o,a,p)}transitions(e,t){return this.db.prepare("SELECT from_status, to_status, actor, reason, at FROM transitions WHERE repo = ? AND number = ? ORDER BY id").all(e,t)}recordAttempt(e,t,r,s,o){this.db.prepare("INSERT INTO loop_attempts (repo, number, loop, round, signature, at) VALUES (?, ?, ?, ?, ?, ?)").run(e,t,r,s,o,new Date().toISOString())}attempts(e,t,r){return this.db.prepare("SELECT round, signature FROM loop_attempts WHERE repo = ? AND number = ? AND loop = ? AND archived = 0 ORDER BY id").all(e,t,r)}resetAttempts(e,t,r){r?this.db.prepare("UPDATE loop_attempts SET archived = 1 WHERE repo = ? AND number = ? AND loop = ?").run(e,t,r):this.db.prepare("UPDATE loop_attempts SET archived = 1 WHERE repo = ? AND number = ?").run(e,t)}recordUsage(e){this.db.prepare(`INSERT INTO ledger (repo, number, role, agent_id, model, input, output, cache_read, cache_write, cost_usd, priced, started_at, ended_at, duration_ms, at)
+`,l=class{db;constructor(e=m(w(),"ksf.db")){e!==":memory:"&&R(m(e,".."),{recursive:!0}),this.db=new _(e),this.db.exec("PRAGMA journal_mode = WAL;"),this.db.exec(I),this.db.prepare("PRAGMA table_info(loop_attempts)").all().map(s=>s.name).includes("archived")||this.db.exec("ALTER TABLE loop_attempts ADD COLUMN archived INTEGER NOT NULL DEFAULT 0"),this.db.prepare("PRAGMA table_info(tickets)").all().map(s=>s.name).includes("title")||this.db.exec("ALTER TABLE tickets ADD COLUMN title TEXT")}agentStarted(e){this.db.prepare("INSERT INTO agents (agent_id, repo, number, role, started_at, hint) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(agent_id) DO NOTHING").run(e.agentId,e.repo,e.number??null,e.role,new Date().toISOString(),e.hint??null)}agentFinished(e,t){this.db.prepare("UPDATE agents SET ended_at = ?, number = COALESCE(number, ?) WHERE agent_id = ? AND ended_at IS NULL").run(new Date().toISOString(),t??null,e)}setAgentTicket(e,t){this.db.prepare("UPDATE agents SET number = ? WHERE agent_id = ? AND number IS NULL").run(t,e)}runningAgents(e=3*36e5){return this.db.prepare("SELECT agent_id, repo, number, role, started_at, hint FROM agents WHERE ended_at IS NULL AND started_at > ? ORDER BY started_at").all(new Date(Date.now()-e).toISOString())}ticket(e,t){return this.db.prepare("SELECT * FROM tickets WHERE repo = ? AND number = ?").get(e,t)}upsertTicket(e,t,n){let s=Object.keys(n),a=`INSERT INTO tickets (repo, number${s.map(o=>`, ${o}`).join("")}) VALUES (?, ?${s.map(()=>", ?").join("")})
+      ON CONFLICT(repo, number) DO UPDATE SET ${s.map(o=>`${o} = excluded.${o}`).join(", ")||"repo = repo"}`;this.db.prepare(a).run(e,t,...s.map(o=>n[o]??null))}recordTransition(e,t,n,s,a,o,u=new Date().toISOString()){this.db.prepare("INSERT INTO transitions (repo, number, from_status, to_status, actor, reason, at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(e,t,n??null,s,a,o,u)}transitions(e,t){return this.db.prepare("SELECT from_status, to_status, actor, reason, at FROM transitions WHERE repo = ? AND number = ? ORDER BY id").all(e,t)}recordAttempt(e,t,n,s,a){this.db.prepare("INSERT INTO loop_attempts (repo, number, loop, round, signature, at) VALUES (?, ?, ?, ?, ?, ?)").run(e,t,n,s,a,new Date().toISOString())}attempts(e,t,n){return this.db.prepare("SELECT round, signature FROM loop_attempts WHERE repo = ? AND number = ? AND loop = ? AND archived = 0 ORDER BY id").all(e,t,n)}resetAttempts(e,t,n){n?this.db.prepare("UPDATE loop_attempts SET archived = 1 WHERE repo = ? AND number = ? AND loop = ?").run(e,t,n):this.db.prepare("UPDATE loop_attempts SET archived = 1 WHERE repo = ? AND number = ?").run(e,t)}recordUsage(e){this.db.prepare(`INSERT INTO ledger (repo, number, role, agent_id, model, input, output, cache_read, cache_write, cost_usd, priced, started_at, ended_at, duration_ms, at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(agent_id, model) DO UPDATE SET input = excluded.input, output = excluded.output, cache_read = excluded.cache_read,
-           cache_write = excluded.cache_write, cost_usd = excluded.cost_usd, ended_at = excluded.ended_at, duration_ms = excluded.duration_ms`).run(e.repo,e.number??null,e.role,e.agentId,e.model,e.input,e.output,e.cacheRead,e.cacheWrite,e.costUsd,e.priced?1:0,e.startedAt??null,e.endedAt??null,e.durationMs,new Date().toISOString())}usageByRole(e,t){let r=t===void 0?"repo = ?":"repo = ? AND number = ?",s=t===void 0?[e]:[e,t];return this.db.prepare(`SELECT role, model, COUNT(DISTINCT agent_id) agents, SUM(input + output + cache_read + cache_write) tokens,
+           cache_write = excluded.cache_write, cost_usd = excluded.cost_usd, ended_at = excluded.ended_at, duration_ms = excluded.duration_ms`).run(e.repo,e.number??null,e.role,e.agentId,e.model,e.input,e.output,e.cacheRead,e.cacheWrite,e.costUsd,e.priced?1:0,e.startedAt??null,e.endedAt??null,e.durationMs,new Date().toISOString())}usageByRole(e,t){let n=t===void 0?"repo = ?":"repo = ? AND number = ?",s=t===void 0?[e]:[e,t];return this.db.prepare(`SELECT role, model, COUNT(DISTINCT agent_id) agents, SUM(input + output + cache_read + cache_write) tokens,
                 ROUND(SUM(cost_usd), 4) cost_usd, SUM(duration_ms) duration_ms
-         FROM ledger WHERE ${r} GROUP BY role, model ORDER BY cost_usd DESC`).all(...s)}recordVerdict(e,t,r,s,o,a){this.db.prepare("INSERT INTO verdicts (repo, number, kind, sha, passed, summary, at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(e,t,r,s,o?1:0,a,new Date().toISOString())}verdict(e,t,r){let s=this.db.prepare("SELECT sha, passed, summary FROM verdicts WHERE repo = ? AND number = ? AND kind = ? ORDER BY id DESC LIMIT 1").get(e,t,r);return s?{sha:s.sha,passed:s.passed===1,summary:s.summary}:void 0}retroRows(e,t){let r=s=>this.db.prepare(s).all(e,t);return{attempts:r("SELECT number, loop, round, signature, at FROM loop_attempts WHERE repo = ? AND at >= ? ORDER BY id"),transitions:r("SELECT number, from_status, to_status, actor, reason, at FROM transitions WHERE repo = ? AND at >= ? ORDER BY id"),verdicts:r("SELECT number, kind, passed, summary, at FROM verdicts WHERE repo = ? AND at >= ? ORDER BY id"),usage:r(`SELECT number, role, model, ROUND(SUM(cost_usd), 4) cost_usd, SUM(duration_ms) duration_ms, COUNT(DISTINCT agent_id) agents
+         FROM ledger WHERE ${n} GROUP BY role, model ORDER BY cost_usd DESC`).all(...s)}recordVerdict(e,t,n,s,a,o){this.db.prepare("INSERT INTO verdicts (repo, number, kind, sha, passed, summary, at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(e,t,n,s,a?1:0,o,new Date().toISOString())}verdict(e,t,n){let s=this.db.prepare("SELECT sha, passed, summary FROM verdicts WHERE repo = ? AND number = ? AND kind = ? ORDER BY id DESC LIMIT 1").get(e,t,n);return s?{sha:s.sha,passed:s.passed===1,summary:s.summary}:void 0}retroRows(e,t){let n=s=>this.db.prepare(s).all(e,t);return{attempts:n("SELECT number, loop, round, signature, at FROM loop_attempts WHERE repo = ? AND at >= ? ORDER BY id"),transitions:n("SELECT number, from_status, to_status, actor, reason, at FROM transitions WHERE repo = ? AND at >= ? ORDER BY id"),verdicts:n("SELECT number, kind, passed, summary, at FROM verdicts WHERE repo = ? AND at >= ? ORDER BY id"),usage:n(`SELECT number, role, model, ROUND(SUM(cost_usd), 4) cost_usd, SUM(duration_ms) duration_ms, COUNT(DISTINCT agent_id) agents
                 FROM ledger WHERE repo = ? AND at >= ? GROUP BY number, role, model`)}}upsertProject(e){this.db.prepare(`INSERT INTO projects (repo, name, root, staging_url, production_url, board_url, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(repo) DO UPDATE SET name = excluded.name, root = excluded.root, staging_url = excluded.staging_url,
-          production_url = excluded.production_url, board_url = COALESCE(excluded.board_url, projects.board_url), updated_at = excluded.updated_at`).run(e.repo,e.name,e.root,e.staging_url,e.production_url,e.board_url??null,new Date().toISOString())}projects(){return this.db.prepare("SELECT repo, name, root, staging_url, production_url FROM projects ORDER BY updated_at DESC").all()}recordEvent(e,t,r,s){this.db.prepare("INSERT INTO events (repo, number, kind, message, at) VALUES (?, ?, ?, ?, ?)").run(e,t??null,r,s,new Date().toISOString())}version(){let e=this.db.prepare(`SELECT (SELECT COALESCE(MAX(id), 0) FROM transitions) t, (SELECT COALESCE(MAX(id), 0) FROM events) e,
-      (SELECT COALESCE(MAX(at), '') FROM ledger) l, (SELECT COALESCE(MAX(id), 0) FROM loop_attempts) a, (SELECT COALESCE(MAX(updated_at), '') FROM projects) p`).get();return`${e.t}.${e.e}.${e.l}.${e.a}.${e.p}`}dashboard(){let e=(u,...E)=>this.db.prepare(u).all(...E),t=e("SELECT repo FROM transitions UNION SELECT repo FROM ledger UNION SELECT repo FROM projects ORDER BY repo").map(u=>u.repo),r=e("SELECT repo, name, staging_url, production_url, board_url, updated_at FROM projects"),s=e("SELECT repo, number, kind, message, at FROM (SELECT * FROM events ORDER BY id DESC LIMIT 400) ORDER BY id"),o=e("SELECT repo, number, from_status, to_status, actor, reason, at FROM (SELECT * FROM transitions ORDER BY id DESC LIMIT 400) ORDER BY id"),a=e(`
+          production_url = excluded.production_url, board_url = COALESCE(excluded.board_url, projects.board_url), updated_at = excluded.updated_at`).run(e.repo,e.name,e.root,e.staging_url,e.production_url,e.board_url??null,new Date().toISOString())}projects(){return this.db.prepare("SELECT repo, name, root, staging_url, production_url FROM projects ORDER BY updated_at DESC").all()}recordEvent(e,t,n,s){this.db.prepare("INSERT INTO events (repo, number, kind, message, at) VALUES (?, ?, ?, ?, ?)").run(e,t??null,n,s,new Date().toISOString())}version(){let e=this.db.prepare(`SELECT (SELECT COALESCE(MAX(id), 0) FROM transitions) t, (SELECT COALESCE(MAX(id), 0) FROM events) e,
+      (SELECT COALESCE(MAX(at), '') FROM ledger) l, (SELECT COALESCE(MAX(id), 0) FROM loop_attempts) a, (SELECT COALESCE(MAX(updated_at), '') FROM projects) p,
+      (SELECT COUNT(*) || ':' || COALESCE(MAX(started_at), '') || ':' || COALESCE(MAX(ended_at), '') || ':' || COUNT(number) FROM agents) g`).get();return`${e.t}.${e.e}.${e.l}.${e.a}.${e.p}.${e.g}`}dashboard(){let e=(c,...g)=>this.db.prepare(c).all(...g),t=e("SELECT repo FROM transitions UNION SELECT repo FROM ledger UNION SELECT repo FROM projects ORDER BY repo").map(c=>c.repo),n=e("SELECT repo, name, staging_url, production_url, board_url, updated_at FROM projects"),s=e("SELECT repo, number, kind, message, at FROM (SELECT * FROM events ORDER BY id DESC LIMIT 400) ORDER BY id"),a=e("SELECT repo, number, from_status, to_status, actor, reason, at FROM (SELECT * FROM transitions ORDER BY id DESC LIMIT 400) ORDER BY id"),o=e(`
       WITH last AS (SELECT repo, number, to_status, MAX(id) id FROM transitions GROUP BY repo, number),
            first AS (SELECT repo, number, MIN(at) created FROM transitions GROUP BY repo, number),
            done AS (SELECT repo, number, MIN(at) done_at FROM transitions WHERE to_status = 'Done' GROUP BY repo, number),
@@ -52,9 +55,9 @@ CREATE INDEX IF NOT EXISTS transitions_ticket ON transitions(repo, number);
       LEFT JOIN blocked b ON b.repo = f.repo AND b.number = f.number
       LEFT JOIN cost c ON c.repo = f.repo AND c.number = f.number
       LEFT JOIN loops l ON l.repo = f.repo AND l.number = f.number
-      ORDER BY f.created DESC`),p=e(`SELECT repo, role, model, ROUND(SUM(cost_usd), 4) cost_usd, SUM(duration_ms) agent_ms,
+      ORDER BY f.created DESC`),u=e(`SELECT repo, role, model, ROUND(SUM(cost_usd), 4) cost_usd, SUM(duration_ms) agent_ms,
                               SUM(input + output + cache_read + cache_write) tokens, COUNT(DISTINCT agent_id) agents
-                       FROM ledger GROUP BY repo, role, model`),f=e("SELECT repo, substr(at, 1, 10) day, ROUND(SUM(cost_usd), 4) cost_usd FROM ledger GROUP BY repo, day ORDER BY day");return{repos:t,projects:r,tickets:a,usage:p,daily:f,events:s,transitions:o}}ticketCost(e,t){return this.db.prepare("SELECT COALESCE(SUM(cost_usd), 0) c FROM ledger WHERE repo = ? AND number = ?").get(e,t).c}};var b=`<!doctype html>
+                       FROM ledger GROUP BY repo, role, model`),S=e("SELECT repo, substr(at, 1, 10) day, ROUND(SUM(cost_usd), 4) cost_usd FROM ledger GROUP BY repo, day ORDER BY day"),O=this.runningAgents().map(({hint:c,...g})=>g);return{repos:t,projects:n,tickets:o,usage:u,daily:S,events:s,transitions:a,agents:O}}ticketCost(e,t){return this.db.prepare("SELECT COALESCE(SUM(cost_usd), 0) c FROM ledger WHERE repo = ? AND number = ?").get(e,t).c}};var v=`<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -163,6 +166,15 @@ td.num, th.num { text-align: right; }
 @keyframes flash { from { background: color-mix(in srgb, var(--series-1) 18%, transparent); } to { background: transparent; } }
 .running-list { display: grid; gap: 8px; margin-bottom: 12px; }
 .running-list .r { display: flex; gap: 10px; align-items: center; font-size: 14px; }
+.running-list .r { flex-wrap: wrap; }
+.agents { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.agent { display: inline-flex; align-items: center; gap: 6px; padding: 1px 8px; border-radius: 999px; font-size: 12px; color: var(--series-1); border: 1px solid var(--series-1); white-space: nowrap; }
+.agent i { width: 7px; height: 7px; border-radius: 50%; background: var(--series-1); animation: pulse 1.6s ease-in-out infinite; }
+.agent small { color: var(--text-secondary); font-size: 11px; }
+.now .agents { margin-top: 3px; }
+.par { font-size: 12px; color: var(--series-1); }
+@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .agent i { animation: none; } }
 @media (max-width: 520px) { header { padding: 12px 16px; } .hbar { grid-template-columns: 76px 1fr 60px; } .check { grid-template-columns: 22px 1fr; } .check pre { grid-column: 2; } }
 </style>
 </head>
@@ -216,14 +228,30 @@ function project(repo) {
   const tickets = data.tickets.filter((t) => t.repo === repo);
   const p = data.projects.find((x) => x.repo === repo) || { repo, name: repo.split('/')[1] };
   const feed = [
-    ...data.events.filter((e) => e.repo === repo).map((e) => ({ at: e.at, n: e.number, kind: e.kind, msg: e.message })),
+    ...data.events.filter((e) => e.repo === repo && !/^ops finished/.test(e.message)).map((e) => ({ at: e.at, n: e.number, kind: e.kind, msg: e.message })),
     ...data.transitions.filter((t) => t.repo === repo).map((t) => ({ at: t.at, n: t.number, kind: 'move', msg: (t.from_status ? t.from_status + ' \u2192 ' : '') + t.to_status + (t.reason ? ' \xB7 ' + t.reason.split('\\n')[0].replace(/\\*\\*/g, '').slice(0, 140) : '') })),
   ].sort((a, b) => (a.at < b.at ? 1 : -1));
   const counts = Object.fromEntries(COLS.map(([c]) => [c, tickets.filter((t) => t.status === c).length]));
   const active = tickets.filter((t) => ACTIVE.includes(t.status));
   const blocked = tickets.filter((t) => t.status === 'Blocked');
-  return { p, tickets, feed, counts, active, blocked, cost: data.usage.filter((u) => u.repo === repo).reduce((s, u) => s + u.cost_usd, 0), last: feed[0]?.at };
+  const agents = (data.agents || []).filter((a) => a.repo === repo);
+  // a ticket an agent works on that the dashboard has no transition for yet still counts as active
+  for (const n of new Set(agents.map((a) => a.number).filter((n) => n != null)))
+    if (!active.some((t) => t.number === n)) active.push({ number: n, title: '', status: 'In Progress' });
+  active.sort((a, b) => agents.filter((g) => g.number === b.number).length - agents.filter((g) => g.number === a.number).length);
+  return { p, tickets, feed, counts, active, blocked, agents, cost: data.usage.filter((u) => u.repo === repo).reduce((s, u) => s + u.cost_usd, 0), last: feed[0]?.at };
 }
+const since = (iso) => { const m = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000)); return m < 1 ? '<1 min' : m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + (m % 60) + ' min'; };
+function agentChips(list) {
+  if (!list.length) return '';
+  const by = new Map();
+  for (const a of list) { const g = by.get(a.role) || []; g.push(a); by.set(a.role, g); }
+  return '<span class="agents">' + [...by.entries()].map(([role, g]) => {
+    const oldest = g.reduce((o, a) => (a.started_at < o ? a.started_at : o), g[0].started_at);
+    return '<span class="agent" data-tip="' + esc('<b>' + esc(role) + '</b>' + (g.length > 1 ? ' \xD7' + g.length : '') + ' working since ' + new Date(oldest).toLocaleTimeString()) + '"><i></i>' + esc(role) + (g.length > 1 ? ' \xD7' + g.length : '') + ' <small>' + since(oldest) + '</small></span>';
+  }).join('') + '</span>';
+}
+const designAgents = (x) => x.agents.filter((a) => a.number == null);
 function envPills(repo) {
   const e = env[repo] || {};
   return ['staging', 'production'].map((k) => {
@@ -241,15 +269,20 @@ function colsBar(counts) {
 function home() {
   const ps = data.repos.map(project);
   const running = ps.reduce((s, x) => s + x.active.length, 0), blocked = ps.reduce((s, x) => s + x.blocked.length, 0);
+  const working = ps.reduce((s, x) => s + x.agents.length, 0);
   $('view').innerHTML =
     '<section class="tiles">' +
-      [['Projects', ps.length, 'on this machine'], ['Running now', running, 'tickets in progress, review or test'], ['Needs you', blocked, 'blocked tickets'], ['Agent cost', usd(ps.reduce((s, x) => s + x.cost, 0)), 'all projects, API list price']]
+      [['Projects', ps.length, 'on this machine'], ['Running now', running, 'tickets in progress, review or test'], ['Agents working', working, 'subagents running at this moment'], ['Needs you', blocked, 'blocked tickets'], ['Agent cost', usd(ps.reduce((s, x) => s + x.cost, 0)), 'all projects, API list price']]
         .map(([l, v, n]) => '<div class="tile"><div class="label">' + l + '</div><div class="value">' + v + '</div><div class="note">' + n + '</div></div>').join('') +
     '</section>' +
     '<section class="apps">' + (ps.length ? ps.map((x) => {
-      const state = x.blocked.length ? ['blocked', 'Needs you'] : x.active.length ? ['running', 'Running'] : ['', 'Idle'];
-      const now = x.active.length
-        ? x.active.slice(0, 2).map((t) => { const last = x.feed.find((f) => f.n === t.number); return '<div><div class="t">#' + t.number + ' ' + esc(t.title || '') + ' \u2014 <b>' + esc(t.status) + '</b></div><div class="m">' + esc(last ? last.msg + ' \xB7 ' + ago(last.at) : '') + '</div></div>'; }).join('')
+      const busy = x.active.length || x.agents.length;
+      const state = x.blocked.length ? ['blocked', 'Needs you'] : busy ? ['running', 'Running'] : ['', 'Idle'];
+      const design = designAgents(x);
+      const par = x.active.length > 1 ? '<div class="par">' + x.active.length + ' tickets in parallel \xB7 ' + x.agents.length + ' agents working</div>' : '';
+      const now = busy
+        ? par + x.active.slice(0, 3).map((t) => { const last = x.feed.find((f) => f.n === t.number); return '<div><div class="t">#' + t.number + ' ' + esc(t.title || '') + ' \u2014 <b>' + esc(t.status) + '</b></div>' + agentChips(x.agents.filter((a) => a.number === t.number)) + '<div class="m">' + esc(last ? last.msg + ' \xB7 ' + ago(last.at) : '') + '</div></div>'; }).join('') +
+          (design.length ? '<div><div class="t">Design &amp; planning</div>' + agentChips(design) + '</div>' : '')
         : x.blocked.length ? x.blocked.slice(0, 2).map((t) => '<div class="t">#' + t.number + ' ' + esc(t.title || '') + ' \u2014 <b>Blocked</b></div>').join('')
         : '<div class="m">Nothing running. ' + (x.counts.Todo ? x.counts.Todo + ' ticket(s) ready in Todo.' : 'Todo is empty.') + '</div>';
       return '<button class="app" data-repo="' + esc(x.p.repo) + '"><div class="top"><div><div class="name">' + esc(x.p.name || x.p.repo) + '</div><div class="repo">' + esc(x.p.repo) + '</div></div><span class="state ' + state[0] + '">' + state[1] + '</span></div>' +
@@ -284,11 +317,14 @@ function detail(repo) {
   const dmax = Math.max(...dayRows.map((d) => d[1]), 0.0001);
   $('view').innerHTML =
     '<a class="back" href="#">\u2190 All projects</a>' +
-    '<div class="titlebar"><h2>' + esc(x.p.name || repo) + '</h2><span class="state ' + (x.blocked.length ? 'blocked' : x.active.length ? 'running' : '') + '">' + (x.blocked.length ? 'Needs you' : x.active.length ? 'Running' : 'Idle') + '</span><div class="envs">' + envPills(repo) + '</div></div>' +
+    '<div class="titlebar"><h2>' + esc(x.p.name || repo) + '</h2><span class="state ' + (x.blocked.length ? 'blocked' : x.active.length || x.agents.length ? 'running' : '') + '">' + (x.blocked.length ? 'Needs you' : x.active.length || x.agents.length ? 'Running' : 'Idle') + '</span><div class="envs">' + envPills(repo) + '</div></div>' +
     '<div class="links">' + links.map(([l, u]) => '<a href="' + esc(u) + '" target="_blank" rel="noopener">' + l + ' \u2197</a>').join('') + '</div>' +
     '<section class="row">' +
-      '<div class="card"><h2>Now</h2><p class="desc">Tickets the pipeline is working on, and who needs you</p><div class="running-list">' +
-        (x.active.length || x.blocked.length ? [...x.active, ...x.blocked].map((t) => '<div class="r"><span class="pill ' + esc(t.status.replace(/ /g, '-')) + '">' + esc(t.status) + '</span><span>#' + t.number + ' ' + esc(t.title || '') + '</span></div>').join('') : '<div class="empty">Nothing running right now.</div>') +
+      '<div class="card"><h2>Now</h2><p class="desc">' + (x.active.length > 1 ? x.active.length + ' tickets in parallel, ' : 'Tickets in flight, ') + x.agents.length + ' agent' + (x.agents.length === 1 ? '' : 's') + ' working right now, and who needs you</p><div class="running-list">' +
+        (x.active.length || x.blocked.length || x.agents.length
+          ? [...x.active, ...x.blocked].map((t) => '<div class="r"><span class="pill ' + esc(t.status.replace(/ /g, '-')) + '">' + esc(t.status) + '</span><span>#' + t.number + ' ' + esc(t.title || '') + '</span>' + agentChips(x.agents.filter((a) => a.number === t.number)) + '</div>').join('') +
+            (designAgents(x).length ? '<div class="r"><span class="pill">Design</span><span>project-level work</span>' + agentChips(designAgents(x)) + '</div>' : '')
+          : '<div class="empty">Nothing running right now.</div>') +
         '</div>' + colsBar(x.counts) + '</div>' +
       '<div class="card"><h2>Live activity</h2><p class="desc">Pipeline steps, board moves and finished agents \u2014 updates as they happen</p><div class="feed">' +
         (x.feed.length ? x.feed.slice(0, 60).map((f) => { const key = f.at + f.msg; const fresh = seen.size && !seen.has(key); seen.add(key); return '<div class="ev' + (fresh ? ' new' : '') + '"><span class="when" data-tip="' + esc(new Date(f.at).toLocaleString()) + '">' + hhmm(f.at) + '</span><span class="k">#' + (f.n ?? '\u2013') + '</span><span>' + esc(f.msg) + '</span></div>'; }).join('') : '<div class="empty">No activity yet.</div>') +
@@ -333,16 +369,16 @@ setInterval(loadEnv, 30000);
 setInterval(render, 60000); // keep "x min ago" fresh
 </script>
 </body>
-</html>`;var I=w(O),x=process.env.KSF_CONTROL_TOKEN??S(18).toString("base64url"),v=Number(process.env.KSF_CONTROL_PORT??7420),l=new d;function A(n,e){let t=Buffer.from(e.searchParams.get("token")??""),r=Buffer.from(x),s=(n.headers.host??"").replace(/:\d+$/,"");return(s==="127.0.0.1"||s==="localhost")&&t.length===r.length&&L(t,r)}async function g(n,e){try{let{stdout:t,stderr:r}=await I(n,e,{timeout:15e3,env:{...process.env,PATH:`${process.env.PATH}:/usr/local/bin:/opt/homebrew/bin`}});return{ok:!0,detail:`${t}${r}`.trim().split(`
+</html>`;var j=X(A),y=process.env.KSF_CONTROL_TOKEN??C(18).toString("base64url"),E=Number(process.env.KSF_CONTROL_PORT??7420),d=new l;function B(r,e){let t=Buffer.from(e.searchParams.get("token")??""),n=Buffer.from(y),s=(r.headers.host??"").replace(/:\d+$/,"");return(s==="127.0.0.1"||s==="localhost")&&t.length===n.length&&D(t,n)}async function h(r,e){try{let{stdout:t,stderr:n}=await j(r,e,{timeout:15e3,env:{...process.env,PATH:`${process.env.PATH}:/usr/local/bin:/opt/homebrew/bin`}});return{ok:!0,detail:`${t}${n}`.trim().split(`
 `).slice(0,6).join(`
 `)}}catch(t){return{ok:!1,detail:`${t.stdout??""}${t.stderr??t.message}`.trim().split(`
 `).slice(0,6).join(`
-`)}}}async function C(){let[n,e,t]=await Promise.all([g("gh",["auth","status"]),g("docker",["info","--format","{{.ServerVersion}}"]),g("node",["--version"])]);return[{name:"GitHub CLI login",...n,fix:"gh auth login",hint:n.detail.includes("project")?"":'needs the "project" scope: gh auth refresh -s project'},{name:"Docker (previews)",...e,fix:"start Docker Desktop"},{name:"Node",...t,fix:"install Node \u2265 24"}]}async function D(){let n=async t=>{if(!t)return null;try{let r=AbortSignal.timeout(3e3),s=await fetch(`${t}/health`,{signal:r}),o=await fetch(`${t}/version`,{signal:AbortSignal.timeout(3e3)}).then(a=>a.ok?a.json():null).catch(()=>null);return{url:t,up:s.ok,sha:typeof o?.sha=="string"?o.sha.slice(0,7):null}}catch{return{url:t,up:!1,sha:null}}},e=l.dashboard().projects;return Object.fromEntries(await Promise.all(e.map(async t=>[t.repo,{staging:await n(t.staging_url),production:await n(t.production_url)}])))}var c=new Set,h=l.version();setInterval(()=>{let n=l.version();if(n!==h){h=n;for(let e of c)e.write(`event: changed
-data: ${n}
+`)}}}async function P(){let[r,e,t]=await Promise.all([h("gh",["auth","status"]),h("docker",["info","--format","{{.ServerVersion}}"]),h("node",["--version"])]);return[{name:"GitHub CLI login",...r,fix:"gh auth login",hint:r.detail.includes("project")?"":'needs the "project" scope: gh auth refresh -s project'},{name:"Docker (previews)",...e,fix:"start Docker Desktop"},{name:"Node",...t,fix:"install Node \u2265 24"}]}async function Y(){let r=async t=>{if(!t)return null;try{let n=AbortSignal.timeout(3e3),s=await fetch(`${t}/health`,{signal:n}),a=await fetch(`${t}/version`,{signal:AbortSignal.timeout(3e3)}).then(o=>o.ok?o.json():null).catch(()=>null);return{url:t,up:s.ok,sha:typeof a?.sha=="string"?a.sha.slice(0,7):null}}catch{return{url:t,up:!1,sha:null}}},e=d.dashboard().projects;return Object.fromEntries(await Promise.all(e.map(async t=>[t.repo,{staging:await r(t.staging_url),production:await r(t.production_url)}])))}function N(r,e,t=0){if(t>3||!f(r))return;let n=x(r,`agent-${e}.jsonl`);if(f(n))return n;for(let s of U(r,{withFileTypes:!0})){if(!s.isDirectory())continue;let a=N(x(r,s.name),e,t+1);if(a)return a}}var T=new Set;function k(){for(let r of d.runningAgents())if(!(r.number!=null||!r.hint||T.has(r.agent_id)))try{let e=N(r.hint,r.agent_id);if(!e)continue;let t=/\[ksf:ticket=(\d+)\]/.exec(M(e,"utf8").slice(0,2e4));t?d.setAgentTicket(r.agent_id,Number(t[1])):T.add(r.agent_id)}catch{}}var p=new Set,b=d.version();setInterval(()=>{k();let r=d.version();if(r!==b){b=r;for(let e of p)e.write(`event: changed
+data: ${r}
 
-`)}},1e3).unref();setInterval(()=>{for(let n of c)n.write(`: keep-alive
+`)}},1e3).unref();setInterval(()=>{for(let r of p)r.write(`: keep-alive
 
-`)},25e3).unref();function i(n,e,t,r){n.writeHead(e,{"content-type":t,"cache-control":"no-store","x-frame-options":"DENY","referrer-policy":"no-referrer"}),n.end(r)}var U=_(async(n,e)=>{let t=new URL(n.url??"/",`http://${n.headers.host??"127.0.0.1"}`);if(!A(n,t))return i(e,403,"text/plain","KSF Control: missing or wrong token. Open the URL printed by /ksf:start.");try{if(t.pathname==="/")return i(e,200,"text/html; charset=utf-8",b);if(t.pathname==="/api/data")return i(e,200,"application/json",JSON.stringify(l.dashboard()));if(t.pathname==="/api/env")return i(e,200,"application/json",JSON.stringify(await D()));if(t.pathname==="/api/stream"){e.writeHead(200,{"content-type":"text/event-stream","cache-control":"no-store",connection:"keep-alive"}),e.write(`event: hello
-data: ${h}
+`)},25e3).unref();function i(r,e,t,n){r.writeHead(e,{"content-type":t,"cache-control":"no-store","x-frame-options":"DENY","referrer-policy":"no-referrer"}),r.end(n)}var $=F(async(r,e)=>{let t=new URL(r.url??"/",`http://${r.headers.host??"127.0.0.1"}`);if(!B(r,t))return i(e,403,"text/plain","KSF Control: missing or wrong token. Open the URL printed by /ksf:start.");try{if(t.pathname==="/")return i(e,200,"text/html; charset=utf-8",v);if(t.pathname==="/api/data")return k(),i(e,200,"application/json",JSON.stringify(d.dashboard()));if(t.pathname==="/api/env")return i(e,200,"application/json",JSON.stringify(await Y()));if(t.pathname==="/api/stream"){e.writeHead(200,{"content-type":"text/event-stream","cache-control":"no-store",connection:"keep-alive"}),e.write(`event: hello
+data: ${b}
 
-`),c.add(e),n.on("close",()=>c.delete(e));return}return t.pathname==="/api/setup"?i(e,200,"application/json",JSON.stringify(await C())):i(e,404,"text/plain","not found")}catch(r){return i(e,500,"text/plain",r.message)}});U.listen(v,"127.0.0.1",()=>{console.log(`KSF Control: http://127.0.0.1:${v}/?token=${x}`)});
+`),p.add(e),r.on("close",()=>p.delete(e));return}return t.pathname==="/api/setup"?i(e,200,"application/json",JSON.stringify(await P())):i(e,404,"text/plain","not found")}catch(n){return i(e,500,"text/plain",n.message)}});$.listen(E,"127.0.0.1",()=>{console.log(`KSF Control: http://127.0.0.1:${E}/?token=${y}`)});

@@ -6,7 +6,9 @@
  */
 import { execFile } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { Store } from '../store/db.ts';
 import { PAGE } from './page.ts';
@@ -58,9 +60,43 @@ async function envStatus() {
   return Object.fromEntries(await Promise.all(projects.map(async (p: any) => [p.repo, { staging: await probe(p.staging_url), production: await probe(p.production_url) }])));
 }
 
+/** Find agent-<id>.jsonl under a session's subagents dir (workflow agents live one or two levels deeper). */
+function findTranscript(dir: string, id: string, depth = 0): string | undefined {
+  if (depth > 3 || !existsSync(dir)) return undefined;
+  const file = join(dir, `agent-${id}.jsonl`);
+  if (existsSync(file)) return file;
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    if (!e.isDirectory()) continue;
+    const hit = findTranscript(join(dir, e.name), id, depth + 1);
+    if (hit) return hit;
+  }
+  return undefined;
+}
+
+/**
+ * SubagentStart does not say which ticket an agent works on. The pipeline puts [ksf:ticket=N] at the start of
+ * every agent prompt, so read it from the agent's transcript once Claude Code has written it.
+ */
+const noTicket = new Set<string>();
+function resolveAgentTickets() {
+  for (const a of store.runningAgents()) {
+    if (a.number != null || !a.hint || noTicket.has(a.agent_id)) continue;
+    try {
+      const file = findTranscript(a.hint, a.agent_id);
+      if (!file) continue;
+      const m = /\[ksf:ticket=(\d+)\]/.exec(readFileSync(file, 'utf8').slice(0, 20_000));
+      if (m) store.setAgentTicket(a.agent_id, Number(m[1]));
+      else noTicket.add(a.agent_id); // a design-phase agent (jury, docs): project-level, no ticket
+    } catch {
+      // best effort
+    }
+  }
+}
+
 const streams = new Set<ServerResponse>();
 let lastVersion = store.version();
 setInterval(() => {
+  resolveAgentTickets();
   const v = store.version();
   if (v === lastVersion) return;
   lastVersion = v;
@@ -80,7 +116,10 @@ const server = createServer(async (req, res) => {
   if (!authorized(req, url)) return send(res, 403, 'text/plain', 'KSF Control: missing or wrong token. Open the URL printed by /ksf:start.');
   try {
     if (url.pathname === '/') return send(res, 200, 'text/html; charset=utf-8', PAGE);
-    if (url.pathname === '/api/data') return send(res, 200, 'application/json', JSON.stringify(store.dashboard()));
+    if (url.pathname === '/api/data') {
+      resolveAgentTickets();
+      return send(res, 200, 'application/json', JSON.stringify(store.dashboard()));
+    }
     if (url.pathname === '/api/env') return send(res, 200, 'application/json', JSON.stringify(await envStatus()));
     if (url.pathname === '/api/stream') {
       // Server-Sent Events: the page refetches as soon as the factory records anything

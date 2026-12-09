@@ -329,12 +329,17 @@ export class Factory {
     return { list, status };
   }
 
-  async next(maxParallel = 1, maxWaitingForHuman = 3): Promise<{ ticket?: number; reason: string }> {
+  /**
+   * Next runnable ticket. `running` = tickets this run already claimed: they count as in flight and are never
+   * picked again even if the board (Projects v2 is eventually consistent) still shows them in Todo.
+   */
+  async next(maxParallel = 1, maxWaitingForHuman = 3, running: number[] = []): Promise<{ ticket?: number; reason: string }> {
     const items = await this.items();
     const { list, status } = await this.summaries();
-    const r = pickNext(list, {
+    const inFlight = new Set([...items.filter((i) => i.status === 'In Progress' || i.status === 'In Review' || i.status === 'In Test').map((i) => i.number), ...running]);
+    const r = pickNext(list.filter((t) => !running.includes(t.number)), {
       statusOf: (x) => status.get(x),
-      inFlight: items.filter((i) => i.status === 'In Progress' || i.status === 'In Review' || i.status === 'In Test').length,
+      inFlight: inFlight.size,
       maxParallel,
       waitingForHuman: items.filter((i) => i.status === 'Blocked').length,
       maxWaitingForHuman,
@@ -587,6 +592,9 @@ export class Factory {
       else if (v.sha !== sha) problems.push(`${kind} verdict is for ${v.sha.slice(0, 7)}, head is ${sha.slice(0, 7)} — re-run ${kind}`);
       else if (!v.passed) problems.push(`${kind} failed: ${v.summary}`);
     }
+    // with tickets running in parallel, another one may have merged first and touched the same files
+    if (pr.mergeable === false || pr.mergeableState === 'dirty')
+      problems.push(`conflicts with ${this.config.branches.develop} (another ticket merged first) — rebase ${pr.headRef} onto ${this.config.branches.develop}, re-verify and re-run the gate`);
     if (problems.length) return { merged: false, reason: problems.join('; ') };
     const risk = await this.risk(n);
     if (risk.sha !== sha) return { merged: false, reason: 'head moved during risk scoring, run the gate again' };
@@ -594,7 +602,12 @@ export class Factory {
       await this.block(n, `**Ready to merge — your call** (risk: ${risk.level}, automerge policy: ${this.config.policy.automerge})\n\n${risk.reasons.map((r) => `- ${r}`).join('\n')}\n\nPR: ${pr.url} @ \`${sha.slice(0, 7)}\`\nMerge it on GitHub (squash), or tell the chief what to change.`);
       return { merged: false, reason: `risk ${risk.level} needs a human merge (policy ${this.config.policy.automerge})` };
     }
-    const merged = await prs.mergePr(this.gh, this.repo, t.pr, sha, 'squash', `#${n} ${pr.title.replace(/^#\d+\s*/, '')}`);
+    let merged: { sha: string };
+    try {
+      merged = await prs.mergePr(this.gh, this.repo, t.pr, sha, 'squash', `#${n} ${pr.title.replace(/^#\d+\s*/, '')}`);
+    } catch (e) {
+      return { merged: false, reason: `GitHub refused the merge (often a conflict with a ticket that merged first): ${(e as Error).message.slice(0, 300)}` };
+    }
     await this.move(n, 'Done', 'gate', `squash-merged ${merged.sha.slice(0, 7)} into ${this.config.branches.develop}`);
     await this.workpad(n, { status: 'Done', log: [`merged ${merged.sha.slice(0, 7)} (risk ${risk.level})`] });
     return { merged: true, reason: `merged (risk ${risk.level})`, sha: merged.sha };
@@ -643,6 +656,14 @@ export class Factory {
   // ───────────────────────────── ledger ─────────────────────────────
 
   /** Called by the SubagentStop hook: price the agent's transcript and attribute it to a ticket. */
+  /** SubagentStart: the agent shows up as working on the dashboard until SubagentStop prices it. */
+  recordAgentStart(input: { agentId: string; agentType: string; cwd?: string; branch?: string; hint?: string }): { role: string; ticket?: number } {
+    const role = roleFromAgentType(input.agentType);
+    const ticket = ticketFromContext({ cwd: input.cwd, branch: input.branch });
+    this.store.agentStarted({ agentId: input.agentId, repo: this.repoKey, role, number: ticket, hint: input.hint });
+    return { role, ticket };
+  }
+
   recordAgentUsage(input: { agentId: string; agentType: string; transcriptPath: string; cwd?: string; branch?: string }): { ticket?: number; role: string; costUsd: number } {
     if (!existsSync(input.transcriptPath)) return { role: roleFromAgentType(input.agentType), costUsd: 0 };
     const usage = parseTranscript(readFileSync(input.transcriptPath, 'utf8'), this.config);
@@ -655,8 +676,9 @@ export class Factory {
         costUsd: u.costUsd, priced: u.priced, startedAt: usage.startedAt, endedAt: usage.endedAt, durationMs: usage.durationMs,
       });
     }
+    this.store.agentFinished(input.agentId, ticket);
     const model = Object.keys(usage.byModel)[0]?.replace(/^claude-/, '') ?? '';
-    this.store.recordEvent(this.repoKey, ticket, 'agent', `${role} finished${model ? ` (${model})` : ''} · $${usage.totalCostUsd.toFixed(2)} · ${Math.round(usage.durationMs / 1000)} s`);
+    if (role !== 'ops') this.store.recordEvent(this.repoKey, ticket, 'agent', `${role} finished${model ? ` (${model})` : ''} · $${usage.totalCostUsd.toFixed(2)} · ${Math.round(usage.durationMs / 1000)} s`);
     return { ticket, role, costUsd: usage.totalCostUsd };
   }
 }

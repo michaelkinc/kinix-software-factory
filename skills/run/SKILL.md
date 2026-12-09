@@ -13,6 +13,7 @@ Runs the `ksf:run` workflow. Each ticket goes: claim → plan check ∥ hidden h
    - `#12` or `12` → `{ "ticket": 12 }`
    - `--next` or nothing → `{ "next": true }`
    - `--all [max]` → `{ "all": true, "max": <max or 10> }`
+     `--all` works on up to `pipeline.max_parallel` tickets at once (ksf.yml, default 2): each in its own worktree with its own preview port; a free slot is refilled as soon as a ticket finishes. Tell the human they can watch the parallel work live in KSF Control (`/ksf:start`).
 2. **Pre-flight, for a single ticket:** call `ksf_ticket` for it. If it is not in **Todo**, stop and say where it is and what would move it (Backlog → the human approves it; Blocked → `ksf_unblock` after a human decision). Do not start the workflow for a ticket that is not in Todo; the claim would refuse it anyway.
 3. **Start the workflow:** `Workflow({ name: "ksf:run", args: <object from step 1> })`. Pass args as a JSON object, not a string. It runs in the background; tell the human in one line what is running and that they can watch it with `/workflows`.
 4. **When it finishes**, for each result:

@@ -115,6 +115,8 @@ export const KsfConfigSchema = z.object({
     })
     .prefault({}),
   budget: z.object({ usd_per_ticket: z.number().positive().default(25) }).prefault({}),
+  /** How many tickets /ksf:run --all works on at once (each has its own worktree, branch and preview port). */
+  pipeline: z.object({ max_parallel: z.number().int().min(1).max(8).default(2) }).prefault({}),
   policy: z
     .object({
       automerge: z.enum(['none', 'low', 'low+medium']).default('none'),

@@ -147,9 +147,9 @@ const QA = {
 
 // ───────────────────────── one ticket ─────────────────────────
 
-async function runTicket(n) {
+async function runTicket(n, claimed) {
   phase('Claim')
-  const c = await op(n, 'Claim', 'ksf_claim', { number: n })
+  const c = claimed || (await op(n, 'Claim', 'ksf_claim', { number: n }))
   const { worktree, root, develop, models, areas: areaConfig } = c
   log(`#${n} claimed → ${c.branch} (size ${c.size}, developer ${c.developer.model}/${c.developer.effort})`)
   const ctx = `Ticket #${n}. Repository root: ${root}. Ticket worktree: ${worktree} (branch ${c.branch}, base ${develop}).`
@@ -326,9 +326,9 @@ async function runTicket(n) {
   return { number: n, outcome: /needs a human merge/.test(g.reason) ? 'needs_human_merge' : 'blocked', reason: g.reason, risk: risk.level }
 }
 
-async function safeRun(n) {
+async function safeRun(n, claimed) {
   try {
-    return await runTicket(n)
+    return await runTicket(n, claimed)
   } catch (e) {
     const reason = e instanceof Error ? e.message : String(e)
     log(`#${n}: pipeline error — ${reason}`)
@@ -338,6 +338,10 @@ async function safeRun(n) {
 }
 
 // ───────────────────────── entry ─────────────────────────
+// {ticket} runs one ticket. {next} runs the next one. {all} keeps up to pipeline.max_parallel tickets in flight:
+// picking and claiming is strictly sequential (no two slots ever take the same ticket), the tickets themselves
+// run concurrently, each in its own worktree with its own preview port. A free slot is refilled as soon as a
+// ticket finishes — which may also unlock tickets that depended on it.
 
 const a = args && typeof args === 'object' ? args : {}
 const results = []
@@ -345,17 +349,45 @@ if (a.ticket) {
   results.push(await safeRun(Number(a.ticket)))
 } else {
   const max = a.all ? Math.max(1, Math.min(Number(a.max) || 10, 50)) : 1
-  while (results.length < max) {
-    phase('Claim')
-    const nx = await op(0, 'Claim', 'ksf_next', {})
-    if (!nx.ticket) {
-      log(`nothing to run: ${nx.reason}`)
-      break
+  const active = new Map() // ticket number -> promise of its result
+  let started = 0
+  let stop = false
+  let idleReason = ''
+  while (true) {
+    let claimedOne = false
+    if (!stop && started < max) {
+      phase('Claim')
+      const running = [...active.keys()]
+      const nx = await op(0, 'Claim', 'ksf_next', running.length ? { running } : {})
+      if (nx.ticket && !active.has(nx.ticket)) {
+        const n = nx.ticket
+        started++
+        claimedOne = true
+        let claimed
+        try {
+          claimed = await op(n, 'Claim', 'ksf_claim', { number: n })
+        } catch (e) {
+          // claim failed (e.g. intent gap) — safeRun records and blocks it like any other pipeline error
+          claimed = undefined
+        }
+        const p = (claimed ? safeRun(n, claimed) : safeRun(n)).then((r) => {
+          active.delete(n)
+          results.push(r)
+          if (r.outcome === 'error') stop = true // the same error would likely repeat on the next ticket
+          return r
+        })
+        active.set(n, p)
+        if (active.size > 1) log(`running ${active.size} tickets in parallel: ${[...active.keys()].map((x) => `#${x}`).join(', ')}`)
+      } else {
+        idleReason = nx.reason || 'nothing runnable'
+      }
     }
-    const r = await safeRun(nx.ticket)
-    results.push(r)
-    if (r.outcome === 'error') break // the same error would likely repeat on the next ticket
+    if (claimedOne) continue // try to fill another slot right away
+    if (!active.size) break
+    await Promise.race(active.values()) // wait for a slot (or for a dependency to be done)
   }
-  if (a.all && results.length >= max) log(`stopped after ${max} tickets (max); run again for more`)
+  if (!results.length) log(`nothing to run: ${idleReason}`)
+  else if (idleReason && !stop && started < max) log(`nothing to run: ${idleReason}`)
+  if (a.all && started >= max) log(`stopped after ${max} tickets (max); run again for more`)
 }
 return { results }
