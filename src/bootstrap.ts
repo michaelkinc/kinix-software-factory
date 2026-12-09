@@ -130,7 +130,7 @@ export async function bootstrap(i: BootstrapInput) {
   return { steps, board: setup.boardUrl, environments: Factory.load(i.root).environments() };
 }
 
-/** Extract host and port from a registry URL like http://michael--mac-mini:8081. */
+/** Extract host and port from a registry URL like http://my-server:8081. */
 function hostPort(url: string | null): { host?: string; port?: number } {
   if (!url) return {};
   try {

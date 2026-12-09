@@ -1,0 +1,115 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 520" width="1000" height="520" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#57606a"/>
+    </marker>
+    <style>
+      .col { fill: #f6f8fa; stroke: #d0d7de; stroke-width: 1.5; }
+      .done { fill: #dafbe1; stroke: #4ac26b; stroke-width: 1.5; }
+      .blk { fill: #fff1e5; stroke: #fb8f44; stroke-width: 1.5; }
+      .gate { fill: #ddf4ff; stroke: #54aeff; stroke-width: 1.5; }
+      .h { font-size: 14px; font-weight: 700; fill: #1f2328; }
+      .s { font-size: 12px; fill: #57606a; }
+      .b { font-size: 12px; font-weight: 600; fill: #1f2328; }
+      .hm { font-size: 11px; font-weight: 700; fill: #1a7f37; }
+      .ln { stroke: #57606a; stroke-width: 1.5; fill: none; marker-end: url(#a); }
+      .dl { stroke: #fb8f44; stroke-width: 1.4; stroke-dasharray: 5 4; fill: none; marker-end: url(#a); }
+    </style>
+  </defs>
+  <rect width="1000" height="520" rx="14" fill="#ffffff"/>
+
+  <!-- columns -->
+  <rect class="col" x="20" y="24" width="150" height="300" rx="10"/>
+  <text class="h" x="36" y="50">Backlog</text>
+  <text class="b" x="36" y="80">architect</text>
+  <text class="s" x="36" y="98">story map → tickets</text>
+  <text class="s" x="36" y="114">Given/When/Then</text>
+  <text class="s" x="36" y="130">criteria, size, deps</text>
+  <text class="hm" x="36" y="170">YOU APPROVE</text>
+  <text class="s" x="36" y="188">criteria hash locked:</text>
+  <text class="s" x="36" y="204">a later edit blocks</text>
+  <text class="s" x="36" y="220">the ticket</text>
+
+  <rect class="col" x="190" y="24" width="90" height="300" rx="10"/>
+  <text class="h" x="204" y="50">Todo</text>
+  <text class="s" x="204" y="80">ksf_next picks</text>
+  <text class="s" x="204" y="96">by priority</text>
+  <text class="s" x="204" y="112">once its</text>
+  <text class="s" x="204" y="128">blockers</text>
+  <text class="s" x="204" y="144">are Done</text>
+
+  <rect class="col" x="300" y="24" width="220" height="300" rx="10"/>
+  <text class="h" x="316" y="50">In Progress</text>
+  <text class="b" x="316" y="80">Plan (in parallel)</text>
+  <text class="s" x="316" y="98">architect checks the plan</text>
+  <text class="s" x="316" y="114">against the current code</text>
+  <text class="s" x="316" y="130">QA writes hidden holdout</text>
+  <text class="s" x="316" y="146">tests that must fail first</text>
+  <text class="b" x="316" y="176">Build</text>
+  <text class="s" x="316" y="194">backend → frontend, test-first,</text>
+  <text class="s" x="316" y="210">in the ticket's own worktree</text>
+  <text class="b" x="316" y="240">Verify loop</text>
+  <text class="s" x="316" y="258">verify commands + holdout</text>
+  <text class="s" x="316" y="274">tests; each fix round may</text>
+  <text class="s" x="316" y="290">escalate model and effort</text>
+
+  <rect class="col" x="540" y="24" width="140" height="300" rx="10"/>
+  <text class="h" x="556" y="50">In Review</text>
+  <text class="s" x="556" y="80">PR opened</text>
+  <text class="b" x="556" y="110">reviewer</text>
+  <text class="s" x="556" y="128">lenses by paths,</text>
+  <text class="s" x="556" y="144">validated findings</text>
+  <text class="s" x="556" y="160">only, no nitpicks</text>
+  <text class="s" x="556" y="190">fix → verify →</text>
+  <text class="s" x="556" y="206">re-review</text>
+
+  <rect class="col" x="700" y="24" width="140" height="300" rx="10"/>
+  <text class="h" x="716" y="50">In Test</text>
+  <text class="s" x="716" y="80">risk score</text>
+  <text class="s" x="716" y="96">preview container</text>
+  <text class="b" x="716" y="126">QA</text>
+  <text class="s" x="716" y="144">every criterion on</text>
+  <text class="s" x="716" y="160">the running app,</text>
+  <text class="s" x="716" y="176">with evidence, then</text>
+  <text class="s" x="716" y="192">exploratory testing;</text>
+  <text class="s" x="716" y="208">other bugs become</text>
+  <text class="s" x="716" y="224">new tickets</text>
+
+  <rect class="done" x="860" y="24" width="120" height="300" rx="10"/>
+  <text class="h" x="876" y="50">Done</text>
+  <text class="s" x="876" y="80">squash-merged</text>
+  <text class="s" x="876" y="96">into develop</text>
+  <text class="s" x="876" y="126">CI deploys</text>
+  <text class="s" x="876" y="142">staging</text>
+  <text class="s" x="876" y="172">/ksf:release</text>
+  <text class="s" x="876" y="188">→ production</text>
+  <text class="hm" x="876" y="204">YOU APPROVE</text>
+
+  <!-- arrows between columns -->
+  <path class="ln" d="M170,174 L188,174"/>
+  <path class="ln" d="M280,174 L298,174"/>
+  <path class="ln" d="M520,174 L538,174"/>
+  <path class="ln" d="M680,174 L698,174"/>
+
+  <!-- merge gate -->
+  <rect class="gate" x="560" y="350" width="420" height="78" rx="10"/>
+  <text class="h" x="576" y="376">Merge gate (code, not a prompt)</text>
+  <text class="s" x="576" y="396">CI green · review and QA passed for the current head commit ·</text>
+  <text class="s" x="576" y="412">no conflicts · risk within the automerge policy</text>
+  <path class="ln" d="M770,324 L770,348"/>
+  <path class="ln" d="M920,350 L920,326"/>
+  <text class="s" x="928" y="342">merge</text>
+
+  <!-- blocked -->
+  <rect class="blk" x="20" y="350" width="520" height="150" rx="10"/>
+  <text class="h" x="36" y="376">Blocked — needs your decision</text>
+  <text class="s" x="36" y="398">A decision card on the issue says why and what KSF recommends:</text>
+  <text class="s" x="36" y="416">• high risk (CI, migrations, dependencies, big diff) → you merge the PR,</text>
+  <text class="s" x="46" y="432">and KSF moves the ticket to Done by itself</text>
+  <text class="s" x="36" y="450">• intent gap, a fix loop that keeps failing the same way, criteria</text>
+  <text class="s" x="46" y="466">changed after approval → tell the chief (unblock or re-approve)</text>
+  <text class="s" x="36" y="486">At most 3 tickets wait for you at once; then KSF stops picking new ones.</text>
+  <path class="dl" d="M560,400 L542,400"/>
+  <path class="dl" d="M410,324 L410,348"/>
+  <path class="dl" d="M610,324 L500,348"/>
+</svg>
