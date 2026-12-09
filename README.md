@@ -16,7 +16,7 @@ The project state lives in GitHub: issues are tickets, a Projects board holds th
 
 ![KSF Control: the project view with live activity, KPIs and cost by role and model](docs/images/control-project.png)
 
-> Homework for the DEVCORS AI Academy, block 1. The platform assumptions KSF relies on were checked first: [docs/SPIKE.md](docs/SPIKE.md).
+> The platform assumptions KSF relies on were checked first: [docs/SPIKE.md](docs/SPIKE.md).
 
 ## What it does
 
@@ -91,7 +91,7 @@ Each project has:
 
 ## A real run
 
-The test project is *Obědovník*, a lunch board for an office. `/ksf:new` produced:
+The test project is a lunch board for an office. `/ksf:new` produced:
 
 - the product and architecture docs,
 - a story map,
@@ -108,7 +108,7 @@ Ticket #5, the walking skeleton, went through the full pipeline:
 | Agent cost / agent time | $5.34 / 32 min |
 | Staging | deployed; `GET /version` returns the merged commit |
 
-![The walking skeleton of Obědovník running on staging](docs/images/obedovnik-staging.png)
+![The walking skeleton running on staging](docs/images/staging-skeleton.png)
 
 ## Install
 

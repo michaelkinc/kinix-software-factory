@@ -6,7 +6,7 @@ argument-hint: "<the idea in a sentence>"
 
 # /ksf:new
 
-Runs in the main conversation. Start it in an **empty folder** that will become the product's repository (e.g. `mkdir ~/Projects/obedovnik && cd ~/Projects/obedovnik`, open Claude there, then `/ksf:new <idea>`). If the folder already contains code, stop and ask whether to use a new folder — /ksf:new does not adopt existing projects.
+Runs in the main conversation. Start it in an **empty folder** that will become the product's repository (e.g. `mkdir ~/Projects/lunch-board && cd ~/Projects/lunch-board`, open Claude there, then `/ksf:new <idea>`). If the folder already contains code, stop and ask whether to use a new folder — /ksf:new does not adopt existing projects.
 
 Setup comes **first**: from the first minute the project is on the KSF Control dashboard, and every agent (the jury architects included) is counted in its cost ledger. Two hard human checkpoints follow: the design and the story map. No product code is built before both are approved.
 

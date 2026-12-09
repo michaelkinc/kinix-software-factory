@@ -14,7 +14,7 @@ import { currentBranch, findRepoRoot } from './root.ts';
 import { releaseExecute, releasePlan, rollback } from '../release.ts';
 import { bootstrap, commitDesign, deployOptions } from '../bootstrap.ts';
 
-const server = new McpServer({ name: 'ksf', version: '0.5.3' });
+const server = new McpServer({ name: 'ksf', version: '0.5.4' });
 
 let cached: { root: string; factory: Factory } | undefined;
 function factory(): Factory {
