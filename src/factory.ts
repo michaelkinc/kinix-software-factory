@@ -161,12 +161,41 @@ export class Factory {
     }
   }
 
-  async overview(): Promise<{ counts: Record<string, number>; columns: Record<string, { number: number; title: string; labels: string[] }[]> }> {
+  /**
+   * High-risk PRs are the human's to merge, and a human may merge any PR on GitHub themselves. The board
+   * must follow: every ticket in Blocked / In Review / In Test whose PR is merged moves to Done, so its
+   * dependants become runnable. Mutates `items` in place so callers see the reconciled statuses.
+   */
+  async reconcileMerged(items?: BoardItem[]): Promise<number[]> {
+    const list = items ?? (await this.items());
+    const done: number[] = [];
+    for (const i of list) {
+      if (i.status !== 'Blocked' && i.status !== 'In Review' && i.status !== 'In Test') continue;
+      const prNumber = this.store.ticket(this.repoKey, i.number)?.pr;
+      if (!prNumber) continue;
+      const pr = await prs.getPr(this.gh, this.repo, prNumber).catch(() => undefined);
+      if (!pr?.merged) continue;
+      await this.markMerged(i.number, i.status, pr);
+      i.status = 'Done';
+      done.push(i.number);
+    }
+    return done;
+  }
+
+  private async markMerged(n: number, from: Status, pr: prs.PullRequest): Promise<void> {
+    const sha = (pr.mergeSha ?? pr.headSha).slice(0, 7);
+    // Blocked → Done is the human's move (they merged it); In Review / In Test → Done is recorded by the gate
+    await this.move(n, 'Done', from === 'Blocked' ? 'human' : 'gate', `PR #${pr.number} merged on GitHub (${sha})`);
+    await this.workpad(n, { status: 'Done', log: [`PR #${pr.number} merged on GitHub (${sha})`] }).catch(() => undefined);
+  }
+
+  async overview(): Promise<{ counts: Record<string, number>; columns: Record<string, { number: number; title: string; labels: string[] }[]>; reconciled?: number[] }> {
     const items = await this.items();
+    const reconciled = await this.reconcileMerged(items);
     const columns: Record<string, { number: number; title: string; labels: string[] }[]> = {};
     for (const i of items) (columns[i.status ?? 'No status'] ??= []).push({ number: i.number, title: i.title, labels: i.labels });
     const counts = Object.fromEntries(Object.entries(columns).map(([k, v]) => [k, v.length]));
-    return { counts, columns };
+    return reconciled.length ? { counts, columns, reconciled } : { counts, columns };
   }
 
   async ticketDetail(n: number) {
@@ -318,8 +347,8 @@ export class Factory {
 
   // ───────────────────────────── dispatch & claim ─────────────────────────────
 
-  private async summaries(): Promise<{ list: TicketSummary[]; status: Map<number, Status> }> {
-    const items = await this.items();
+  private async summaries(given?: BoardItem[]): Promise<{ list: TicketSummary[]; status: Map<number, Status> }> {
+    const items = given ?? (await this.items());
     const status = new Map(items.filter((i) => i.status).map((i) => [i.number, i.status!]));
     const todo = items.filter((i) => i.status === 'Todo');
     const list: TicketSummary[] = [];
@@ -335,7 +364,9 @@ export class Factory {
    */
   async next(maxParallel = 1, maxWaitingForHuman = 3, running: number[] = []): Promise<{ ticket?: number; reason: string }> {
     const items = await this.items();
-    const { list, status } = await this.summaries();
+    // a PR the human merged on GitHub must unblock its dependants before we pick
+    await this.reconcileMerged(items);
+    const { list, status } = await this.summaries(items);
     const inFlight = new Set([...items.filter((i) => i.status === 'In Progress' || i.status === 'In Review' || i.status === 'In Test').map((i) => i.number), ...running]);
     const r = pickNext(list.filter((t) => !running.includes(t.number)), {
       statusOf: (x) => status.get(x),
@@ -574,7 +605,11 @@ export class Factory {
     const t = this.store.ticket(this.repoKey, n);
     if (!t?.pr) throw new KsfError(`#${n} has no PR yet.`);
     const pr = await prs.getPr(this.gh, this.repo, t.pr);
-    if (pr.merged) return { merged: true, reason: 'already merged', sha: pr.headSha };
+    if (pr.merged) {
+      const it = await this.item(n);
+      if (it.status && it.status !== 'Done') await this.markMerged(n, it.status, pr);
+      return { merged: true, reason: 'already merged on GitHub — ticket moved to Done', sha: pr.mergeSha ?? pr.headSha };
+    }
     const sha = pr.headSha;
     const problems: string[] = [];
     let checks = await prs.checksFor(this.gh, this.repo, sha);

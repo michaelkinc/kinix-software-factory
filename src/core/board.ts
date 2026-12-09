@@ -19,6 +19,7 @@ const RULES: readonly Rule[] = [
   { from: 'In Review', to: 'In Test', actors: ['pipeline'], note: 'review passed, preview deployed' },
   { from: 'In Test', to: 'In Progress', actors: ['pipeline'], note: 'an acceptance criterion failed on preview' },
   { from: 'In Test', to: 'Done', actors: ['gate'], note: 'merged into develop and staging green' },
+  { from: 'In Review', to: 'Done', actors: ['gate'], note: 'the PR was merged on GitHub (verified by the gate)' },
   { from: '*', to: 'Blocked', actors: ['pipeline', 'gate', 'human'], note: 'needs a human decision' },
   { from: 'Blocked', to: 'Backlog', actors: ['human'], note: 'parked' },
   { from: 'Blocked', to: 'Todo', actors: ['human'], note: 'unblocked, run again from the start' },

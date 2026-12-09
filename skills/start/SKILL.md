@@ -5,10 +5,13 @@ description: Open KSF Control — the local dashboard (board, KPIs, cost per tic
 
 # /ksf:start
 
-1. Is it already running? `curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:7420/` — `403` means yes (it needs the token); reuse the URL from earlier in this session if you have it, otherwise restart it (step 2) to get a fresh token.
-2. Start it in the background with the Bash tool (`run_in_background: true`):
-   `node --disable-warning=ExperimentalWarning "${CLAUDE_PLUGIN_ROOT}/dist/ksf-control.mjs"`
-   It prints `KSF Control: http://127.0.0.1:7420/?token=…` — read that line from the task output.
-3. Open it for the human: `open "<url>"` (macOS) and give them the URL.
+KSF Control runs as a persistent macOS service (LaunchAgent `com.kinix.ksf-control`): it starts at login, restarts itself if it dies, and does not depend on any Claude session. The token is kept in `~/.ksf/control-token`, so the URL never changes.
 
-Security model, if asked: it binds to 127.0.0.1 only, every request needs the random token, the Host header must be the loopback address (DNS-rebinding guard), and it never reads or stores secrets — those go to GitHub Secrets (`gh secret set`) or the Keychain.
+1. Install or refresh the service (idempotent — it also picks up a newer plugin build):
+   `bash "${CLAUDE_PLUGIN_ROOT}/scripts/control-service.sh" install`
+   It prints `KSF Control: http://127.0.0.1:7420/?token=…`.
+2. Open it for the human: `open "<url>"` and give them the URL.
+
+Never start the dashboard with `run_in_background` — session background tasks are killed after a time limit, which is exactly what the service avoids. If it misbehaves: `control-service.sh status`, the log is `~/.ksf/control.log`. Not macOS: run `node --disable-warning=ExperimentalWarning "${CLAUDE_PLUGIN_ROOT}/dist/ksf-control.mjs"` in a terminal the human keeps open.
+
+Security model, if asked: it binds to 127.0.0.1 only, every request needs the token (file mode 600), the Host header must be the loopback address (DNS-rebinding guard), and it never reads or stores secrets — those go to GitHub Secrets (`gh secret set`) or the Keychain.

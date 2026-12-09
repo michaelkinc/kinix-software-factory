@@ -6,7 +6,8 @@
  */
 import { execFile } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -14,7 +15,23 @@ import { Store } from '../store/db.ts';
 import { PAGE } from './page.ts';
 
 const run = promisify(execFile);
-const token = process.env.KSF_CONTROL_TOKEN ?? randomBytes(18).toString('base64url');
+// The token is stable across restarts (kept in ~/.ksf/control-token, mode 600), so the dashboard URL
+// never changes — KSF Control runs as a LaunchAgent and may restart at any time.
+function stableToken(): string {
+  if (process.env.KSF_CONTROL_TOKEN) return process.env.KSF_CONTROL_TOKEN;
+  const dir = join(process.env.KSF_HOME ?? join(homedir(), '.ksf'));
+  const file = join(dir, 'control-token');
+  if (existsSync(file)) {
+    const t = readFileSync(file, 'utf8').trim();
+    if (t.length >= 16) return t;
+  }
+  mkdirSync(dir, { recursive: true });
+  const t = randomBytes(18).toString('base64url');
+  writeFileSync(file, `${t}\n`, { mode: 0o600 });
+  chmodSync(file, 0o600);
+  return t;
+}
+const token = stableToken();
 const port = Number(process.env.KSF_CONTROL_PORT ?? 7420);
 const store = new Store();
 

@@ -16,6 +16,8 @@ export interface PullRequest {
   /** null while GitHub is still computing it */
   mergeable: boolean | null;
   mergeableState?: string;
+  /** the commit the merge produced on the base branch (set once merged) */
+  mergeSha?: string;
 }
 
 const toPr = (p: any): PullRequest => ({
@@ -30,6 +32,7 @@ const toPr = (p: any): PullRequest => ({
   body: p.body ?? '',
   mergeable: p.mergeable ?? null,
   mergeableState: p.mergeable_state,
+  mergeSha: p.merge_commit_sha ?? undefined,
 });
 
 export async function openPr(gh: GitHub, r: RepoRef, input: { head: string; base: string; title: string; body: string }): Promise<PullRequest> {
