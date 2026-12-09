@@ -217,14 +217,3 @@ To try local changes:
 1. Bump the version in `.claude-plugin/plugin.json`.
 2. Run `claude plugin marketplace update kinix && claude plugin update ksf@kinix`.
 3. Restart Claude Code.
-
-## Status
-
-**Verified end to end on a real project:** bootstrap, interview, jury, docs, story map, tickets and one ticket through the whole pipeline to staging.
-
-**Built and unit-tested, not yet exercised on a real project:**
-
-- parallel `--all` with live agent tracking,
-- the setup-first `/ksf:new` flow,
-- release to production,
-- the Linux systemd mode of KSF Control.
