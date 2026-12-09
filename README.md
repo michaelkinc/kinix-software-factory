@@ -89,27 +89,6 @@ Each project has:
 
 ![KSF Control ticket table: status, cost, agent time, fix rounds, blocks and lead time per ticket](docs/images/control-tickets.png)
 
-## A real run
-
-The test project is a lunch board for an office. `/ksf:new` produced:
-
-- the product and architecture docs,
-- a story map,
-- 26 tickets.
-
-Ticket #5, the walking skeleton, went through the full pipeline:
-
-| | |
-| --- | --- |
-| Holdout tests (written before the build, hidden from developers) | 8/8 pass |
-| QA on the running preview | 9/9 acceptance criteria pass, with evidence |
-| Review | clean |
-| Risk | high (Dockerfile, migrations, new dependencies) → human merge |
-| Agent cost / agent time | $5.34 / 32 min |
-| Staging | deployed; `GET /version` returns the merged commit |
-
-![The walking skeleton running on staging](docs/images/staging-skeleton.png)
-
 ## Install
 
 You need:
