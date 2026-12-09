@@ -71,7 +71,9 @@ install() {
 </plist>
 PLIST
 
+  # bootout is asynchronous: wait until the old job is gone before loading the new one
   launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
+  for _ in $(seq 1 40); do launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1 || break; sleep 0.25; done
   launchctl bootstrap "$DOMAIN" "$PLIST"
   launchctl kickstart -k "$DOMAIN/$LABEL" >/dev/null 2>&1 || true
   if wait_up; then
