@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { createRequire as __ksfCreateRequire } from 'node:module'; const require = __ksfCreateRequire(import.meta.url);
-import{execFile as O}from"node:child_process";import{randomBytes as S,timingSafeEqual as L}from"node:crypto";import{createServer as _}from"node:http";import{promisify as w}from"node:util";import{mkdirSync as T}from"node:fs";import{homedir as N}from"node:os";import{join as m}from"node:path";import{DatabaseSync as y}from"node:sqlite";function k(){return process.env.KSF_HOME??m(N(),".ksf")}var R=`
+import{execFile as O}from"node:child_process";import{randomBytes as S,timingSafeEqual as L}from"node:crypto";import{createServer as w}from"node:http";import{promisify as _}from"node:util";import{mkdirSync as T}from"node:fs";import{homedir as y}from"node:os";import{join as m}from"node:path";import{DatabaseSync as N}from"node:sqlite";function k(){return process.env.KSF_HOME??m(y(),".ksf")}var R=`
 CREATE TABLE IF NOT EXISTS tickets (
   repo TEXT NOT NULL, number INTEGER NOT NULL,
   ac_hash TEXT, approved_at TEXT, claimed_at TEXT, worktree TEXT, branch TEXT, pr INTEGER, size TEXT,
@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE INDEX IF NOT EXISTS events_repo ON events(repo, id);
 CREATE INDEX IF NOT EXISTS ledger_ticket ON ledger(repo, number);
 CREATE INDEX IF NOT EXISTS transitions_ticket ON transitions(repo, number);
-`,d=class{db;constructor(e=m(k(),"ksf.db")){e!==":memory:"&&T(m(e,".."),{recursive:!0}),this.db=new y(e),this.db.exec("PRAGMA journal_mode = WAL;"),this.db.exec(R),this.db.prepare("PRAGMA table_info(loop_attempts)").all().map(s=>s.name).includes("archived")||this.db.exec("ALTER TABLE loop_attempts ADD COLUMN archived INTEGER NOT NULL DEFAULT 0"),this.db.prepare("PRAGMA table_info(tickets)").all().map(s=>s.name).includes("title")||this.db.exec("ALTER TABLE tickets ADD COLUMN title TEXT")}ticket(e,t){return this.db.prepare("SELECT * FROM tickets WHERE repo = ? AND number = ?").get(e,t)}upsertTicket(e,t,r){let s=Object.keys(r),o=`INSERT INTO tickets (repo, number${s.map(a=>`, ${a}`).join("")}) VALUES (?, ?${s.map(()=>", ?").join("")})
+`,d=class{db;constructor(e=m(k(),"ksf.db")){e!==":memory:"&&T(m(e,".."),{recursive:!0}),this.db=new N(e),this.db.exec("PRAGMA journal_mode = WAL;"),this.db.exec(R),this.db.prepare("PRAGMA table_info(loop_attempts)").all().map(s=>s.name).includes("archived")||this.db.exec("ALTER TABLE loop_attempts ADD COLUMN archived INTEGER NOT NULL DEFAULT 0"),this.db.prepare("PRAGMA table_info(tickets)").all().map(s=>s.name).includes("title")||this.db.exec("ALTER TABLE tickets ADD COLUMN title TEXT")}ticket(e,t){return this.db.prepare("SELECT * FROM tickets WHERE repo = ? AND number = ?").get(e,t)}upsertTicket(e,t,r){let s=Object.keys(r),o=`INSERT INTO tickets (repo, number${s.map(a=>`, ${a}`).join("")}) VALUES (?, ?${s.map(()=>", ?").join("")})
       ON CONFLICT(repo, number) DO UPDATE SET ${s.map(a=>`${a} = excluded.${a}`).join(", ")||"repo = repo"}`;this.db.prepare(o).run(e,t,...s.map(a=>r[a]??null))}recordTransition(e,t,r,s,o,a,p=new Date().toISOString()){this.db.prepare("INSERT INTO transitions (repo, number, from_status, to_status, actor, reason, at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(e,t,r??null,s,o,a,p)}transitions(e,t){return this.db.prepare("SELECT from_status, to_status, actor, reason, at FROM transitions WHERE repo = ? AND number = ? ORDER BY id").all(e,t)}recordAttempt(e,t,r,s,o){this.db.prepare("INSERT INTO loop_attempts (repo, number, loop, round, signature, at) VALUES (?, ?, ?, ?, ?, ?)").run(e,t,r,s,o,new Date().toISOString())}attempts(e,t,r){return this.db.prepare("SELECT round, signature FROM loop_attempts WHERE repo = ? AND number = ? AND loop = ? AND archived = 0 ORDER BY id").all(e,t,r)}resetAttempts(e,t,r){r?this.db.prepare("UPDATE loop_attempts SET archived = 1 WHERE repo = ? AND number = ? AND loop = ?").run(e,t,r):this.db.prepare("UPDATE loop_attempts SET archived = 1 WHERE repo = ? AND number = ?").run(e,t)}recordUsage(e){this.db.prepare(`INSERT INTO ledger (repo, number, role, agent_id, model, input, output, cache_read, cache_write, cost_usd, priced, started_at, ended_at, duration_ms, at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(agent_id, model) DO UPDATE SET input = excluded.input, output = excluded.output, cache_read = excluded.cache_read,
@@ -156,7 +156,7 @@ td.num, th.num { text-align: right; }
 .titlebar h2 { margin: 0; font-size: 20px; }
 .links a { color: var(--series-1); font-size: 13px; margin-right: 12px; text-decoration: none; }
 .feed { display: grid; max-height: 360px; overflow: auto; }
-.feed .ev { display: grid; grid-template-columns: 52px 40px 1fr; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
+.feed .ev { display: grid; grid-template-columns: 112px 40px 1fr; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
 .feed .ev .when { color: var(--text-secondary); font-variant-numeric: tabular-nums; font-size: 12px; }
 .feed .ev .k { color: var(--text-secondary); font-size: 12px; }
 .feed .ev.new { animation: flash 1.6s ease-out; }
@@ -184,7 +184,15 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const usd = (v) => '$' + (v >= 100 ? v.toFixed(0) : v.toFixed(2));
 const mins = (ms) => ms < 60000 ? Math.round(ms / 1000) + ' s' : ms < 3600000 ? (ms / 60000).toFixed(1) + ' min' : (ms / 3600000).toFixed(1) + ' h';
 const ago = (iso) => { if (!iso) return '\u2014'; const d = Date.now() - Date.parse(iso); return d < 60000 ? 'just now' : d < 3600000 ? Math.round(d / 60000) + ' min ago' : d < 86400000 ? Math.round(d / 3600000) + ' h ago' : Math.round(d / 86400000) + ' d ago'; };
-const hhmm = (iso) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+const hhmm = (iso) => {
+  const d = new Date(iso), now = new Date(), y = new Date(now); y.setDate(now.getDate() - 1);
+  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const same = (a, b) => a.toDateString() === b.toDateString();
+  const rel = new Intl.RelativeTimeFormat([], { numeric: 'auto' }); // "today"/"dnes" in the viewer's language
+  if (same(d, now)) return rel.format(0, 'day') + ' ' + time;
+  if (same(d, y)) return rel.format(-1, 'day') + ' ' + time;
+  return d.toLocaleDateString([], { day: 'numeric', month: 'short', ...(d.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}) }) + ' ' + time;
+};
 const shortModel = (m) => m.replace(/^claude-/, '').replace(/-(\\d+)-(\\d+)$/, ' $1.$2');
 const ACTIVE = ['In Progress', 'In Review', 'In Test'];
 const COLS = [['Backlog', 'var(--grid)'], ['Todo', 'var(--text-secondary)'], ['In Progress', 'var(--series-1)'], ['In Review', 'var(--series-1)'], ['In Test', 'var(--series-1)'], ['Blocked', 'var(--critical)'], ['Done', 'var(--good)']];
@@ -325,7 +333,7 @@ setInterval(loadEnv, 30000);
 setInterval(render, 60000); // keep "x min ago" fresh
 </script>
 </body>
-</html>`;var I=w(O),x=process.env.KSF_CONTROL_TOKEN??S(18).toString("base64url"),v=Number(process.env.KSF_CONTROL_PORT??7420),l=new d;function A(n,e){let t=Buffer.from(e.searchParams.get("token")??""),r=Buffer.from(x),s=(n.headers.host??"").replace(/:\d+$/,"");return(s==="127.0.0.1"||s==="localhost")&&t.length===r.length&&L(t,r)}async function g(n,e){try{let{stdout:t,stderr:r}=await I(n,e,{timeout:15e3,env:{...process.env,PATH:`${process.env.PATH}:/usr/local/bin:/opt/homebrew/bin`}});return{ok:!0,detail:`${t}${r}`.trim().split(`
+</html>`;var I=_(O),x=process.env.KSF_CONTROL_TOKEN??S(18).toString("base64url"),v=Number(process.env.KSF_CONTROL_PORT??7420),l=new d;function A(n,e){let t=Buffer.from(e.searchParams.get("token")??""),r=Buffer.from(x),s=(n.headers.host??"").replace(/:\d+$/,"");return(s==="127.0.0.1"||s==="localhost")&&t.length===r.length&&L(t,r)}async function g(n,e){try{let{stdout:t,stderr:r}=await I(n,e,{timeout:15e3,env:{...process.env,PATH:`${process.env.PATH}:/usr/local/bin:/opt/homebrew/bin`}});return{ok:!0,detail:`${t}${r}`.trim().split(`
 `).slice(0,6).join(`
 `)}}catch(t){return{ok:!1,detail:`${t.stdout??""}${t.stderr??t.message}`.trim().split(`
 `).slice(0,6).join(`
@@ -334,7 +342,7 @@ data: ${n}
 
 `)}},1e3).unref();setInterval(()=>{for(let n of c)n.write(`: keep-alive
 
-`)},25e3).unref();function i(n,e,t,r){n.writeHead(e,{"content-type":t,"cache-control":"no-store","x-frame-options":"DENY","referrer-policy":"no-referrer"}),n.end(r)}var U=_(async(n,e)=>{let t=new URL(n.url??"/",`http://${n.headers.host??"127.0.0.1"}`);if(!A(n,t))return i(e,403,"text/plain","KSF Control: missing or wrong token. Open the URL printed by /ksf:start.");try{if(t.pathname==="/")return i(e,200,"text/html; charset=utf-8",b);if(t.pathname==="/api/data")return i(e,200,"application/json",JSON.stringify(l.dashboard()));if(t.pathname==="/api/env")return i(e,200,"application/json",JSON.stringify(await D()));if(t.pathname==="/api/stream"){e.writeHead(200,{"content-type":"text/event-stream","cache-control":"no-store",connection:"keep-alive"}),e.write(`event: hello
+`)},25e3).unref();function i(n,e,t,r){n.writeHead(e,{"content-type":t,"cache-control":"no-store","x-frame-options":"DENY","referrer-policy":"no-referrer"}),n.end(r)}var U=w(async(n,e)=>{let t=new URL(n.url??"/",`http://${n.headers.host??"127.0.0.1"}`);if(!A(n,t))return i(e,403,"text/plain","KSF Control: missing or wrong token. Open the URL printed by /ksf:start.");try{if(t.pathname==="/")return i(e,200,"text/html; charset=utf-8",b);if(t.pathname==="/api/data")return i(e,200,"application/json",JSON.stringify(l.dashboard()));if(t.pathname==="/api/env")return i(e,200,"application/json",JSON.stringify(await D()));if(t.pathname==="/api/stream"){e.writeHead(200,{"content-type":"text/event-stream","cache-control":"no-store",connection:"keep-alive"}),e.write(`event: hello
 data: ${h}
 
 `),c.add(e),n.on("close",()=>c.delete(e));return}return t.pathname==="/api/setup"?i(e,200,"application/json",JSON.stringify(await C())):i(e,404,"text/plain","not found")}catch(r){return i(e,500,"text/plain",r.message)}});U.listen(v,"127.0.0.1",()=>{console.log(`KSF Control: http://127.0.0.1:${v}/?token=${x}`)});

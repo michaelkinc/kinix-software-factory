@@ -101,7 +101,7 @@ td.num, th.num { text-align: right; }
 .titlebar h2 { margin: 0; font-size: 20px; }
 .links a { color: var(--series-1); font-size: 13px; margin-right: 12px; text-decoration: none; }
 .feed { display: grid; max-height: 360px; overflow: auto; }
-.feed .ev { display: grid; grid-template-columns: 52px 40px 1fr; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
+.feed .ev { display: grid; grid-template-columns: 112px 40px 1fr; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
 .feed .ev .when { color: var(--text-secondary); font-variant-numeric: tabular-nums; font-size: 12px; }
 .feed .ev .k { color: var(--text-secondary); font-size: 12px; }
 .feed .ev.new { animation: flash 1.6s ease-out; }
@@ -129,7 +129,15 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const usd = (v) => '$' + (v >= 100 ? v.toFixed(0) : v.toFixed(2));
 const mins = (ms) => ms < 60000 ? Math.round(ms / 1000) + ' s' : ms < 3600000 ? (ms / 60000).toFixed(1) + ' min' : (ms / 3600000).toFixed(1) + ' h';
 const ago = (iso) => { if (!iso) return '—'; const d = Date.now() - Date.parse(iso); return d < 60000 ? 'just now' : d < 3600000 ? Math.round(d / 60000) + ' min ago' : d < 86400000 ? Math.round(d / 3600000) + ' h ago' : Math.round(d / 86400000) + ' d ago'; };
-const hhmm = (iso) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+const hhmm = (iso) => {
+  const d = new Date(iso), now = new Date(), y = new Date(now); y.setDate(now.getDate() - 1);
+  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const same = (a, b) => a.toDateString() === b.toDateString();
+  const rel = new Intl.RelativeTimeFormat([], { numeric: 'auto' }); // "today"/"dnes" in the viewer's language
+  if (same(d, now)) return rel.format(0, 'day') + ' ' + time;
+  if (same(d, y)) return rel.format(-1, 'day') + ' ' + time;
+  return d.toLocaleDateString([], { day: 'numeric', month: 'short', ...(d.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}) }) + ' ' + time;
+};
 const shortModel = (m) => m.replace(/^claude-/, '').replace(/-(\\d+)-(\\d+)$/, ' $1.$2');
 const ACTIVE = ['In Progress', 'In Review', 'In Test'];
 const COLS = [['Backlog', 'var(--grid)'], ['Todo', 'var(--text-secondary)'], ['In Progress', 'var(--series-1)'], ['In Review', 'var(--series-1)'], ['In Test', 'var(--series-1)'], ['Blocked', 'var(--critical)'], ['Done', 'var(--good)']];
