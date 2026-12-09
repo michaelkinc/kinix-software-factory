@@ -12,9 +12,9 @@ import { STATUSES } from '../core/board.ts';
 import { Factory } from '../factory.ts';
 import { currentBranch, findRepoRoot } from './root.ts';
 import { releaseExecute, releasePlan, rollback } from '../release.ts';
-import { bootstrap } from '../bootstrap.ts';
+import { bootstrap, commitDesign, deployOptions } from '../bootstrap.ts';
 
-const server = new McpServer({ name: 'ksf', version: '0.1.0' });
+const server = new McpServer({ name: 'ksf', version: '0.2.0' });
 
 let cached: { root: string; factory: Factory } | undefined;
 function factory(): Factory {
@@ -40,6 +40,10 @@ function tool<S extends z.ZodRawShape>(name: string, description: string, shape:
 }
 
 const n = z.number().int().positive().describe('Issue number of the ticket');
+const areasSchema = z.record(
+  z.string(),
+  z.object({ paths: z.array(z.string()).min(1), agent: z.enum(['backend', 'frontend']), verify: z.string().min(1), format: z.string().optional() }),
+);
 
 // ── reading ────────────────────────────────────────────────────────────────
 tool('ksf_board', 'Board overview: tickets per column. Start here to see the state of the project.', {}, () => factory().overview());
@@ -75,9 +79,16 @@ tool('ksf_ticket_readiness', 'List what keeps a ticket out of Todo (missing labe
 
 tool(
   'ksf_ticket_approve',
-  'HUMAN DECISION: approve a Backlog ticket into Todo and lock its acceptance criteria. Only call after the user explicitly said yes; Claude Code asks the user to confirm this call.',
-  { number: n },
-  ({ number }) => factory().approve(number),
+  'HUMAN DECISION: approve Backlog tickets into Todo and lock their acceptance criteria — pass every ticket the user said yes to in one call (one confirmation). Only call after the user explicitly said yes; Claude Code asks the user to confirm this call.',
+  { numbers: z.array(n).min(1).describe('Issue numbers the user approved') },
+  ({ numbers }) => factory().approveMany(numbers),
+);
+
+tool(
+  'ksf_ticket_update',
+  'Edit the title and/or body of a Backlog ticket (e.g. fix an acceptance criterion before approval). Refused once the ticket left Backlog — approved criteria are locked. Returns what still keeps it out of Todo.',
+  { number: n, title: z.string().min(3).optional(), body: z.string().min(10).optional() },
+  ({ number, title, body }) => factory().updateTicket(number, { title, body }),
 );
 
 tool(
@@ -155,13 +166,13 @@ tool('ksf_retro_data', 'Retro input: recurring problems since the last retro (re
 
 tool(
   'ksf_bootstrap',
-  'HUMAN DECISION (/ksf:new, after the design and story map are approved): turn the current folder into a KSF project — git repo, ksf.yml from the interview, chief settings, CI/CD, GitHub repo with master + develop, labels and board, runner on the deploy host. Only after the user said yes to the repo name and owner.',
+  'HUMAN DECISION (/ksf:new, step 0 — before the interview): turn the current folder into a KSF project — git repo, ksf.yml, chief settings, CI/CD, GitHub repo with master + develop, labels and board, runner on the deploy host. Areas are optional here (set later with ksf_design_commit). Only after the user said yes to repo name, owner and deploy target.',
   {
     owner: z.string().min(1),
     repo: z.string().regex(/^[A-Za-z0-9._-]+$/),
     name: z.string().min(1),
     description: z.string().min(3),
-    areas: z.record(z.string(), z.object({ paths: z.array(z.string()).min(1), agent: z.enum(['backend', 'frontend']), verify: z.string().min(1), format: z.string().optional() })),
+    areas: areasSchema.optional().describe('Usually omitted at setup; the real areas come with ksf_design_commit'),
     deploy_host: z.string().optional().describe('SSH host with Docker for staging + production'),
     staging_port: z.number().int().optional(),
     production_port: z.number().int().optional(),
@@ -173,6 +184,20 @@ tool(
       owner: a.owner, repo: a.repo, name: a.name, description: a.description, areas: a.areas,
       deployHost: a.deploy_host, stagingPort: a.staging_port, productionPort: a.production_port, private: a.private,
     }),
+);
+
+tool(
+  'ksf_deploy_options',
+  '/ksf:new step 0: where to deploy — hosts other KSF projects on this machine use, their ports, and a concrete suggestion (host + free staging/production ports). Call it before asking the human about the deploy target.',
+  { probe: z.boolean().default(true).describe('Also check listening ports on the suggested host over SSH') },
+  ({ probe }) => deployOptions({ probe }),
+);
+
+tool(
+  'ksf_design_commit',
+  '/ksf:new, after the design and story map are approved: write the agreed areas into .ksf/ksf.yml (sync area labels) and commit docs/, CLAUDE.md, .claude/rules/, .ksf/notes/ and ksf.yml to develop. Refused after the first merged PR.',
+  { areas: areasSchema.optional(), message: z.string().min(5).optional() },
+  ({ areas, message }) => commitDesign({ root: findRepoRoot() ?? process.env.CLAUDE_PROJECT_DIR ?? process.cwd(), areas, message }),
 );
 
 // ── setup & hooks ──────────────────────────────────────────────────────────

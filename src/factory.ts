@@ -268,6 +268,32 @@ export class Factory {
     return { number: n, acHash };
   }
 
+  /** Approve several tickets in one human decision; a ticket that is not ready is reported, the rest still go in. */
+  async approveMany(numbers: number[]): Promise<{ approved: { number: number; acHash: string }[]; failed: { number: number; error: string }[] }> {
+    const approved: { number: number; acHash: string }[] = [];
+    const failed: { number: number; error: string }[] = [];
+    for (const n of numbers) {
+      try {
+        approved.push(await this.approve(n));
+      } catch (e) {
+        failed.push({ number: n, error: (e as Error).message });
+      }
+    }
+    return { approved, failed };
+  }
+
+  /** Edit a ticket's title/body. Only in Backlog: once approved, the criteria are locked (park it via ksf_unblock first). */
+  async updateTicket(n: number, patch: { title?: string; body?: string }): Promise<{ number: number; problems: string[] }> {
+    const it = await this.item(n);
+    if ((it.status ?? 'Backlog') !== 'Backlog') throw new KsfError(`#${n} is in ${it.status}; its criteria are locked. Only Backlog tickets can be edited.`);
+    if (patch.body !== undefined && /acceptance criteria/i.test(patch.body)) {
+      const { problems } = parseCriteria(patch.body);
+      if (problems.length) throw new KsfError(`The new body has malformed acceptance criteria:\n- ${problems.join('\n- ')}`);
+    }
+    await issues.updateIssue(this.gh, this.repo, n, patch);
+    return { number: n, problems: await this.readiness(n) };
+  }
+
   /** Detect an intent gap: criteria changed after approval. */
   async criteriaUnchanged(n: number): Promise<{ ok: boolean; expected?: string; actual: string }> {
     const issue = await issues.getIssue(this.gh, this.repo, n);

@@ -144,6 +144,11 @@ export class Store {
       .run(p.repo, p.name, p.root, p.staging_url, p.production_url, p.board_url ?? null, new Date().toISOString());
   }
 
+  /** Every registered KSF project on this machine (for deploy suggestions in /ksf:new). */
+  projects(): { repo: string; name: string; root: string; staging_url: string | null; production_url: string | null }[] {
+    return this.db.prepare('SELECT repo, name, root, staging_url, production_url FROM projects ORDER BY updated_at DESC').all() as any;
+  }
+
   /** Activity feed line (workpad log, agent finished, …) — what KSF Control streams live. */
   recordEvent(repo: string, number: number | undefined, kind: string, message: string): void {
     this.db.prepare('INSERT INTO events (repo, number, kind, message, at) VALUES (?, ?, ?, ?, ?)').run(repo, number ?? null, kind, message, new Date().toISOString());

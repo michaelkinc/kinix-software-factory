@@ -81,4 +81,35 @@ describe('bootstrap', () => {
     expect(cfg.deploy.host).toBe('mini');
     expect(out).toMatch(/# Areas map paths/);
   });
+  it('setup before the interview keeps the placeholder areas until the design is committed', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { renderKsfYml } = await import('../src/bootstrap.ts');
+    const tpl = readFileSync(new URL('../templates/.ksf/ksf.yml', import.meta.url), 'utf8');
+    const cfg = parseConfig(renderKsfYml(tpl, { owner: 'me', repo: 'lunch', name: 'Lunch', description: 'Team lunch voting', deployHost: 'mini' }));
+    expect(Object.keys(cfg.areas).length > 0).toBe(true);
+    expect(cfg.deploy.host).toBe('mini');
+  });
+});
+
+describe('deploy options', () => {
+  const store = (rows: { repo: string; root: string; staging_url: string | null; production_url: string | null }[]) =>
+    ({ projects: () => rows.map((r) => ({ name: r.repo, ...r })) }) as any;
+  it('suggests the host other projects use and the next free ports', async () => {
+    const { deployOptions } = await import('../src/bootstrap.ts');
+    const r = await deployOptions({
+      probe: false,
+      store: store([
+        { repo: 'me/a', root: '/nonexistent/a', staging_url: 'http://mini:8080', production_url: 'http://mini:8000' },
+        { repo: 'me/b', root: '/nonexistent/b', staging_url: 'http://mini:8081', production_url: 'http://mini:8001' },
+      ]),
+    });
+    expect(r.suggestion).toMatchObject({ host: 'mini', staging_port: 8082, production_port: 8002 });
+    expect(r.known[0]?.projects).toEqual(['me/a', 'me/b']);
+  });
+  it('has no suggestion on a fresh machine and says what to ask', async () => {
+    const { deployOptions } = await import('../src/bootstrap.ts');
+    const r = await deployOptions({ probe: false, store: store([]) });
+    expect(r.suggestion).toBe(undefined);
+    expect(typeof r.note).toBe('string');
+  });
 });
